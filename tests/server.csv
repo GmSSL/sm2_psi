@@ -1,0 +1,5 @@
+customer_id,region,tier
+1001,North,Silver
+1002,East,Gold
+1004,West,Gold
+1007,South,Bronze

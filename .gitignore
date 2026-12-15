@@ -1,0 +1,6 @@
+/build*/
+
+/tests/server_1m.csv
+/tests/client_1m.csv
+
+.DS_Store

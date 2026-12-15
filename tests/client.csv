@@ -1,0 +1,5 @@
+record_id,customer_id,amount,channel
+2001,1004,260,Mobile
+2002,1003,120,Web
+2003,1002,480,Branch
+2004,1008,95,Mobile
