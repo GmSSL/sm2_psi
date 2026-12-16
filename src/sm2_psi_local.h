@@ -53,6 +53,9 @@ typedef struct {
 } PSI_KEY;
 
 struct sm2_psi_ctx_st {
+	unsigned io_timeout;
+	unsigned session_timeout;
+	uint64_t deadline;
 	PSI_KEY *keys;
 	size_t key_cap;
 	size_t unique;
@@ -91,8 +94,11 @@ struct sm2_psi_ctx_st {
 
 enum { PSI_INPUT, PSI_DONE, PSI_FAILED };
 
-#ifdef SM2_PSI_ENABLE_TIMING
 uint64_t sm2_psi_time_now(void);
+int sm2_psi_connect_socket(tls_socket_t sock, const struct sockaddr_in *addr, unsigned seconds);
+int sm2_psi_io(SM2_PSI_CTX *ctx, int op, uint8_t *data, size_t len, size_t *n);
+enum { PSI_HANDSHAKE, PSI_SEND, PSI_RECV, PSI_SHUTDOWN };
+#ifdef SM2_PSI_ENABLE_TIMING
 void sm2_psi_time_accumulate(uint64_t *sum, int *error, uint64_t start);
 #define PSI_TIME_START(start) uint64_t start = sm2_psi_time_now()
 #define PSI_TIME_END(ctx, field, start) \

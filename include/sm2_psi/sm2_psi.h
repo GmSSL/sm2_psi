@@ -37,6 +37,9 @@ typedef struct {
 	const char *server_name;
 	size_t max_items;
 	int verbose;
+	unsigned connect_timeout;
+	unsigned io_timeout;
+	unsigned session_timeout;
 	int strict_normalize;
 	uint32_t rule_id; // Optional application-defined, versioned key semantics.
 } SM2_PSI_CONFIG;

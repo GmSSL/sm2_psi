@@ -26,6 +26,8 @@ struct sm2_psi_server_st {
 	int socket_lib;
 	int port;
 	int verbose;
+	unsigned io_timeout;
+	unsigned session_timeout;
 	int strict_normalize;
 	uint32_t rule_id;
 	size_t max_items;
@@ -154,6 +156,8 @@ int sm2_psi_server_init(SM2_PSI_SERVER *server, const SM2_PSI_CONFIG *cfg)
 		return -1;
 	}
 	server->impl->sock = tls_socket_invalid();
+	server->impl->io_timeout = cfg->io_timeout;
+	server->impl->session_timeout = cfg->session_timeout;
 	server->impl->strict_normalize = cfg->strict_normalize;
 	server->impl->rule_id = cfg->rule_id;
 	server->impl->max_items = sm2_psi_max_items(cfg);
@@ -311,7 +315,17 @@ int sm2_psi_tls_connect(SM2_PSI_CTX *ctx, TLS_CTX *tls, const char *name)
 		sm2_psi_abort(ctx);
 		return -1;
 	}
-	if (tls_do_handshake(&ctx->impl->tls) != 1) {
+	if (ctx->impl->session_timeout) {
+		ctx->impl->deadline = sm2_psi_time_now() + UINT64_C(1000000000) * ctx->impl->session_timeout;
+	}
+	if (ctx->impl->deadline || ctx->impl->io_timeout) {
+		if (tls_socket_set_nonblocking(ctx->impl->sock, 1) != 1) {
+			error_print();
+			sm2_psi_abort(ctx);
+			return -1;
+		}
+	}
+	if (sm2_psi_io(ctx, PSI_HANDSHAKE, NULL, 0, NULL) != 1) {
 		error_print();
 		sm2_psi_abort(ctx);
 		return -1;
@@ -354,6 +368,8 @@ int sm2_psi_server_accept(SM2_PSI_SERVER *server, SM2_PSI_CTX *ctx)
 		error_print();
 		return -1;
 	}
+	ctx->impl->io_timeout = server->impl->io_timeout;
+	ctx->impl->session_timeout = server->impl->session_timeout;
 	ctx->impl->strict_normalize = server->impl->strict_normalize;
 	ctx->impl->rule_id = server->impl->rule_id;
 	if (tls_socket_accept(server->impl->sock, &addr, &ctx->impl->sock) != 1) {
@@ -389,6 +405,8 @@ int sm2_psi_client_connect(SM2_PSI_CTX *ctx, const SM2_PSI_CONFIG *cfg)
 		error_print();
 		return -1;
 	}
+	ctx->impl->io_timeout = cfg->io_timeout;
+	ctx->impl->session_timeout = cfg->session_timeout;
 	ctx->impl->strict_normalize = cfg->strict_normalize;
 	ctx->impl->rule_id = cfg->rule_id;
 	if (!(ctx->impl->client_tls = calloc(1, sizeof(*ctx->impl->client_tls)))) {
@@ -411,7 +429,7 @@ int sm2_psi_client_connect(SM2_PSI_CTX *ctx, const SM2_PSI_CONFIG *cfg)
 		sm2_psi_ctx_cleanup(ctx);
 		return -1;
 	}
-	if (tls_socket_connect(ctx->impl->sock, &addr) != 1) {
+	if (sm2_psi_connect_socket(ctx->impl->sock, &addr, cfg->connect_timeout) != 1) {
 		error_print();
 		sm2_psi_ctx_cleanup(ctx);
 		return -1;
@@ -623,6 +641,11 @@ int sm2_psi_add_batch(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *items, size_t count)
 	if (!count) {
 		return 1;
 	}
+	if (c->deadline && sm2_psi_time_now() >= c->deadline) {
+		error_print();
+		sm2_psi_abort(ctx);
+		return -1;
+	}
 	if (ctx->impl->normalize) {
 		if (sm2_psi_normalize_batch(ctx, items, count, normalized) != 1) {
 			error_print();
@@ -733,6 +756,10 @@ static int sm2_psi_blind_set(SM2_PSI_CTX *ctx)
 			items[j].data = c->keys[c->order[i+j]].digest;
 			items[j].len = 32;
 		}
+		if (c->deadline && sm2_psi_time_now() >= c->deadline) {
+			error_print();
+			return -1;
+		}
 		if (sm2_psi_blind_batch(ctx, items, NULL, points, (int)n) != 1) {
 			error_print();
 			return -1;
@@ -782,7 +809,7 @@ static int sm2_psi_send_frame(SM2_PSI_CTX *ctx, uint8_t frame[PSI_FRAME_SIZE], s
 	size_t sent = 0;
 	PUTU32(frame, (uint32_t)len);
 	PSI_TIME_START(start);
-	if (tls_send(&ctx->impl->tls, frame, len + 4, &sent) != 1) {
+	if (sm2_psi_io(ctx, PSI_SEND, frame, len + 4, &sent) != 1) {
 		error_print();
 		sm2_psi_abort(ctx);
 		return -1;
@@ -802,7 +829,7 @@ static int sm2_psi_read_exact(SM2_PSI_CTX *ctx, uint8_t *out, size_t len)
 {
 	while (len) {
 		size_t n = 0;
-		if (tls_recv(&ctx->impl->tls, out, len, &n) != 1) {
+		if (sm2_psi_io(ctx, PSI_RECV, out, len, &n) != 1) {
 			error_print();
 			sm2_psi_abort(ctx);
 			return -1;
@@ -1287,7 +1314,7 @@ int sm2_psi_run(SM2_PSI_CTX *ctx)
 		return -1;
 	}
 	PSI_TIME_START(shutdown_start);
-	if (tls_shutdown(&ctx->impl->tls) != 1) {
+	if (sm2_psi_io(ctx, PSI_SHUTDOWN, NULL, 0, NULL) != 1) {
 		error_print();
 		sm2_psi_abort(ctx);
 		return -1;

@@ -70,7 +70,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     endif()
 endif()
 
-add_library(sm2_psi src/sm2_psi.c src/sm2_psi_protocol.c src/sm2_psi_csv.c src/sm2_psi_normalize.c src/sm2_psi_hash_table.c src/sm2_psi_timing.c)
+add_library(sm2_psi src/sm2_psi.c src/sm2_psi_timeout.c src/sm2_psi_protocol.c src/sm2_psi_csv.c src/sm2_psi_normalize.c src/sm2_psi_hash_table.c src/sm2_psi_timing.c)
 target_compile_features(sm2_psi PUBLIC c_std_99)
 target_include_directories(sm2_psi PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

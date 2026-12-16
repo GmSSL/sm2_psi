@@ -39,6 +39,9 @@ static void sm2_psi_usage(FILE *out)
 		"                                  trim      Trim ASCII whitespace\n"
 		"                                  lower     Trim and lowercase ASCII letters\n"
 		"                                  number    Normalize signed decimal integers\n"
+		"    -connect_timeout sec      TCP connect timeout (client only)\n"
+		"    -io_timeout sec           Timeout per TLS operation\n"
+		"    -session_timeout sec      Total session limit after TCP connection\n"
 		"    -threads num              Computation threads, default 1. Multiple threads require OpenMP\n"
 		"    -verbose                  Print diagnostic messages to stderr\n"
 		"    -help                     Print this help message\n"
@@ -214,18 +217,22 @@ int main(int argc, char **argv)
 				sm2_psi_usage(stderr);
 				return EXIT_FAILURE;
 			}
-		} else if (!strcmp(opt, "-threads")) {
+		} else if (!strcmp(opt, "-threads") || !strcmp(opt, "-io_timeout") || !strcmp(opt, "-session_timeout")
+			|| (client && !strcmp(opt, "-connect_timeout"))) {
 			char *end;
 			long value;
 			errno = 0;
 			value = strtol(arg, &end, 10);
 			if (errno || arg[0] < '0' || arg[0] > '9' || *end || value < 1 || value > INT_MAX) {
-				fprintf(stderr, "Invalid -threads value: %s\n", arg);
+				fprintf(stderr, "Invalid %s value: %s\n", opt, arg);
 				error_print();
 				sm2_psi_usage(stderr);
 				return EXIT_FAILURE;
 			}
-			threads = (int)value;
+			if (!strcmp(opt, "-io_timeout")) cfg.io_timeout = (unsigned)value;
+			else if (!strcmp(opt, "-connect_timeout")) cfg.connect_timeout = (unsigned)value;
+			else if (!strcmp(opt, "-session_timeout")) cfg.session_timeout = (unsigned)value;
+			else threads = (int)value;
 		} else if (client && !strcmp(opt, "-server_name")) {
 			cfg.server_name = arg;
 		} else if (client && !strcmp(opt, "-out")) {

@@ -16,7 +16,6 @@
 #include <string.h>
 #include "sm2_psi_local.h"
 
-#ifdef SM2_PSI_ENABLE_TIMING
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -53,6 +52,7 @@ uint64_t sm2_psi_time_now(void)
 #endif
 }
 
+#ifdef SM2_PSI_ENABLE_TIMING
 void sm2_psi_time_accumulate(uint64_t *sum, int *error, uint64_t start)
 {
 	uint64_t end = sm2_psi_time_now();

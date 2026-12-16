@@ -26,7 +26,7 @@ cd "$work_dir"
 pair() {
 	local server=$1 client=$2 mode=${3:-rows} sc=${sc:-1} cc=${cc:-1}
 	local header=${header:-1} name=${name:-localhost} rc=0 sr=0 port fmt
-	local opts=(-ca ca.pem -verbose)
+	local opts=(-ca ca.pem -verbose -io_timeout 30 -session_timeout 120)
 	echo "$transport $server $client $mode" >&2
 	if [[ $transport == socketpair ]]; then
 		case $mode in rows) fmt=0;; index) fmt=1;; key) fmt=2;; esac
@@ -46,7 +46,7 @@ pair() {
 			sleep 0.05
 		done
 		[[ -n $port ]]
-		"$psi" client "${opts[@]}" -normalize "${norm:-none}" -strict_normalize -port "$port" -server_name "$name" -cert client.pem \
+		"$psi" client -connect_timeout 5 "${opts[@]}" -normalize "${norm:-none}" -strict_normalize -port "$port" -server_name "$name" -cert client.pem \
 			-key client.key -in "$client" -column "$cc" -threads "${ct:-1}" \
 			-format "$mode" >actual 2>client.log || rc=$?
 		wait "$server_pid" || sr=$?
