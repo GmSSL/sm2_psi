@@ -39,6 +39,12 @@ static void sm2_psi_usage(FILE *out)
 		"                                  trim      Trim ASCII whitespace\n"
 		"                                  lower     Trim and lowercase ASCII letters\n"
 		"                                  number    Normalize signed decimal integers\n"
+		"    -max_items n              Maximum rows per side, default 16000000\n"
+		"    -max_key n                Maximum bytes per key, before and after normalization\n"
+		"    -max_row n                Maximum bytes per input record\n"
+		"    -max_input n              Maximum total record bytes\n"
+		"    -max_temp n               Maximum temporary file bytes\n"
+		"    -max_table n              Maximum hash table bytes including rehash\n"
 		"    -connect_timeout sec      TCP connect timeout (client only)\n"
 		"    -io_timeout sec           Timeout per TLS operation\n"
 		"    -session_timeout sec      Total session limit after TCP connection\n"
@@ -215,6 +221,24 @@ int main(int argc, char **argv)
 				fprintf(stderr, "Invalid -normalize mode: %s\n", arg);
 				error_print();
 				sm2_psi_usage(stderr);
+				return EXIT_FAILURE;
+			}
+		} else if (!strncmp(opt, "-max_", 5)) {
+			char *end;
+			errno = 0;
+			uintmax_t n = strtoumax(arg, &end, 10);
+			if (errno || *arg < '0' || *arg > '9' || *end || !n || n > UINT64_MAX) {
+				error_print();
+				return EXIT_FAILURE;
+			}
+			if (!strcmp(opt, "-max_items") && n <= INT32_MAX) cfg.max_items = (size_t)n;
+			else if (!strcmp(opt, "-max_key") && n <= SIZE_MAX) cfg.limits.key_bytes = (size_t)n;
+			else if (!strcmp(opt, "-max_row") && n <= SIZE_MAX) cfg.limits.row_bytes = (size_t)n;
+			else if (!strcmp(opt, "-max_input")) cfg.limits.input_bytes = n;
+			else if (!strcmp(opt, "-max_temp")) cfg.limits.temp_bytes = n;
+			else if (!strcmp(opt, "-max_table")) cfg.limits.table_bytes = n;
+			else {
+				error_print();
 				return EXIT_FAILURE;
 			}
 		} else if (!strcmp(opt, "-threads") || !strcmp(opt, "-io_timeout") || !strcmp(opt, "-session_timeout")

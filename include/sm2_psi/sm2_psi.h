@@ -28,6 +28,14 @@ typedef struct {
 } SM2_PSI_SERVER;
 
 typedef struct {
+	size_t key_bytes;
+	size_t row_bytes;
+	uint64_t input_bytes;
+	uint64_t temp_bytes;
+	uint64_t table_bytes;
+} SM2_PSI_LIMITS;
+
+typedef struct {
 	const char *host;
 	int port;
 	const char *ca_cert_file;
@@ -42,6 +50,7 @@ typedef struct {
 	unsigned session_timeout;
 	int strict_normalize;
 	uint32_t rule_id; // Optional application-defined, versioned key semantics.
+	SM2_PSI_LIMITS limits;
 } SM2_PSI_CONFIG;
 
 typedef struct {

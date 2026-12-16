@@ -148,7 +148,7 @@ int sm2_psi_normalize_batch(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *items, size_t 
 			sm2_psi_abort(ctx);
 			return -1;
 		}
-		if (len > SIZE_MAX - total) {
+		if (len > SIZE_MAX - total || (ctx->impl->limits.key_bytes && len > ctx->impl->limits.key_bytes)) {
 			error_print();
 			sm2_psi_abort(ctx);
 			return -1;

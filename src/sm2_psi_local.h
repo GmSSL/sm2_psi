@@ -38,6 +38,7 @@ typedef struct {
 	size_t used;
 	size_t cap;
 	size_t hash_seed;
+	uint64_t max_bytes;
 } PSI_TABLE;
 
 typedef struct {
@@ -56,6 +57,9 @@ struct sm2_psi_ctx_st {
 	unsigned io_timeout;
 	unsigned session_timeout;
 	uint64_t deadline;
+	SM2_PSI_LIMITS limits;
+	uint64_t input_bytes;
+	uint64_t temp_bytes;
 	PSI_KEY *keys;
 	size_t key_cap;
 	size_t unique;
@@ -117,6 +121,7 @@ void sm2_psi_abort(SM2_PSI_CTX *ctx);
 int sm2_psi_blind_batch(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *items, const uint8_t *points, uint8_t *out, int count);
 int sm2_psi_add_batch(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *items, size_t count);
 int sm2_psi_normalize_batch(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *items, size_t count, SM2_PSI_ITEM *normalized);
+int sm2_psi_account_input(SM2_PSI_CTX *ctx, size_t bytes);
 int sm2_psi_store_row(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *item, const char *row, size_t rowlen);
 int sm2_psi_matched(const SM2_PSI_CTX *ctx, size_t index);
 int sm2_psi_hash_to_point(const uint8_t *data, size_t len, SM2_Z256_POINT *point);

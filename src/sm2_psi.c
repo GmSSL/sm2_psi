@@ -26,6 +26,7 @@ struct sm2_psi_server_st {
 	int socket_lib;
 	int port;
 	int verbose;
+	SM2_PSI_LIMITS limits;
 	unsigned io_timeout;
 	unsigned session_timeout;
 	int strict_normalize;
@@ -59,7 +60,8 @@ void sm2_psi_abort(SM2_PSI_CTX *ctx)
 static int sm2_psi_config_valid(const SM2_PSI_CONFIG *cfg, int client)
 {
 	int valid = cfg && cfg->host && *cfg->host && cfg->port >= client && cfg->port <= 65535
-		&& cfg->ca_cert_file && cfg->cert_file && cfg->key_file && cfg->key_password && cfg->max_items <= PSI_DEFAULT_MAX_ITEMS;
+		&& cfg->ca_cert_file && cfg->cert_file && cfg->key_file && cfg->key_password && cfg->max_items <= INT32_MAX
+		&& cfg->max_items <= SIZE_MAX / sizeof(PSI_KEY);
 	return valid;
 }
 
@@ -156,6 +158,7 @@ int sm2_psi_server_init(SM2_PSI_SERVER *server, const SM2_PSI_CONFIG *cfg)
 		return -1;
 	}
 	server->impl->sock = tls_socket_invalid();
+	server->impl->limits = cfg->limits;
 	server->impl->io_timeout = cfg->io_timeout;
 	server->impl->session_timeout = cfg->session_timeout;
 	server->impl->strict_normalize = cfg->strict_normalize;
@@ -368,6 +371,7 @@ int sm2_psi_server_accept(SM2_PSI_SERVER *server, SM2_PSI_CTX *ctx)
 		error_print();
 		return -1;
 	}
+	ctx->impl->limits = server->impl->limits;
 	ctx->impl->io_timeout = server->impl->io_timeout;
 	ctx->impl->session_timeout = server->impl->session_timeout;
 	ctx->impl->strict_normalize = server->impl->strict_normalize;
@@ -405,6 +409,7 @@ int sm2_psi_client_connect(SM2_PSI_CTX *ctx, const SM2_PSI_CONFIG *cfg)
 		error_print();
 		return -1;
 	}
+	ctx->impl->limits = cfg->limits;
 	ctx->impl->io_timeout = cfg->io_timeout;
 	ctx->impl->session_timeout = cfg->session_timeout;
 	ctx->impl->strict_normalize = cfg->strict_normalize;
@@ -610,11 +615,39 @@ int sm2_psi_blind_batch(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *items, const uint8
 	return 1;
 }
 
+int sm2_psi_account_input(SM2_PSI_CTX *ctx, size_t bytes)
+{
+	struct sm2_psi_ctx_st *c = ctx->impl;
+	if (c->limits.input_bytes && bytes > c->limits.input_bytes - c->input_bytes) {
+		error_print();
+		sm2_psi_abort(ctx);
+		return -1;
+	}
+	c->input_bytes += bytes;
+	return 1;
+}
+
+static int sm2_psi_account_temp(SM2_PSI_CTX *ctx, uint64_t bytes)
+{
+	struct sm2_psi_ctx_st *c = ctx->impl;
+	if (c->limits.temp_bytes && bytes > c->limits.temp_bytes - c->temp_bytes) {
+		error_print();
+		sm2_psi_abort(ctx);
+		return -1;
+	}
+	c->temp_bytes += bytes;
+	return 1;
+}
+
 int sm2_psi_store_row(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *item, const char *row, size_t rowlen)
 {
 	size_t lengths[2] = {item->len, rowlen};
 	if (!ctx->impl->client) {
 		return 1;
+	}
+	if (sm2_psi_account_temp(ctx, sizeof(lengths) + (uint64_t)item->len + rowlen) != 1) {
+		error_print();
+		return -1;
 	}
 	if (fwrite(lengths, sizeof(lengths), 1, ctx->impl->rows) != 1) {
 		error_print();
@@ -645,6 +678,13 @@ int sm2_psi_add_batch(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *items, size_t count)
 		error_print();
 		sm2_psi_abort(ctx);
 		return -1;
+	}
+	for (size_t i = 0; i < count; i++) {
+		if (c->limits.key_bytes && items[i].len > c->limits.key_bytes) {
+			error_print();
+			sm2_psi_abort(ctx);
+			return -1;
+		}
 	}
 	if (ctx->impl->normalize) {
 		if (sm2_psi_normalize_batch(ctx, items, count, normalized) != 1) {
@@ -785,6 +825,12 @@ int sm2_psi_add_items(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *items, size_t count)
 	const size_t batch_limit = PSI_INPUT_BATCH_ITEMS;
 	for (size_t i = 0; i < count;) {
 		size_t n = count - i < batch_limit ? count - i : batch_limit;
+		for (size_t j = 0; j < n; j++) {
+			if (sm2_psi_account_input(ctx, items[i+j].len) != 1) {
+				error_print();
+				return -1;
+			}
+		}
 		if (sm2_psi_add_batch(ctx, items + i, n) != 1) {
 			error_print();
 			return -1;
@@ -1235,6 +1281,7 @@ static int sm2_psi_exchange(SM2_PSI_CTX *ctx, size_t peer_count, int duplex)
 {
 	if (ctx->impl->client) {
 		PSI_TABLE table = {0};
+		table.max_bytes = ctx->impl->limits.table_bytes;
 		if (ctx->impl->unique && !(ctx->impl->matches = calloc((ctx->impl->unique + 7) / 8, 1))) {
 			error_print();
 			sm2_psi_abort(ctx);
@@ -1303,6 +1350,14 @@ int sm2_psi_run(SM2_PSI_CTX *ctx)
 		return -1;
 	}
 	PSI_TIME_END(ctx, psi_handshake_ns, handshake_start);
+	uint64_t storage = (uint64_t)ctx->impl->unique * PSI_POINT_SIZE;
+	if (!ctx->impl->client) {
+		storage += (uint64_t)peer_count * PSI_TOKEN_SIZE;
+	}
+	if (sm2_psi_account_temp(ctx, storage) != 1) {
+		error_print();
+		return -1;
+	}
 	if (sm2_psi_blind_set(ctx) != 1) {
 		error_print();
 		sm2_psi_abort(ctx);

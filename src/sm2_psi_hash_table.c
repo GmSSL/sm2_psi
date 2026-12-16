@@ -50,6 +50,12 @@ static int sm2_psi_grow(PSI_TABLE *table)
 		return -1;
 	}
 	next.cap = table->cap ? table->cap * 2 : 1024;
+	next.max_bytes = table->max_bytes;
+	// Include the old array while rehashing.
+	if (next.max_bytes && next.cap + table->cap > next.max_bytes / (sizeof(PSI_TOKEN) + 1)) {
+		error_print();
+		return -1;
+	}
 	next.hash_seed = table->hash_seed;
 	if (!table->cap && rand_bytes((uint8_t *)&next.hash_seed, sizeof(next.hash_seed)) != 1) {
 		error_print();

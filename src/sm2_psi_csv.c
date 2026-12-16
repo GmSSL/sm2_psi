@@ -15,6 +15,7 @@ typedef struct {
 	char *data;
 	size_t len;
 	size_t cap;
+	size_t limit;
 } CSV_BUFFER;
 
 enum { CSV_ERROR = -1, CSV_MISSING_COLUMN = -2 };
@@ -42,7 +43,7 @@ static int sm2_psi_reserve(CSV_BUFFER *buf, size_t need)
 
 static int sm2_psi_append(CSV_BUFFER *buf, int ch)
 {
-	if (buf->len == SIZE_MAX) {
+	if (buf->len == SIZE_MAX || (buf->limit && buf->len >= buf->limit)) {
 		error_print();
 		return -1;
 	}
@@ -192,6 +193,11 @@ static int sm2_psi_import_csv(SM2_PSI_CTX *ctx, FILE *in, int has_header, size_t
 	for (;;) {
 		CSV_BUFFER *key = &keys[count];
 		CSV_BUFFER *record = column ? row : key;
+		key->limit = ctx->impl->limits.key_bytes;
+		size_t limit = ctx->impl->limits.row_bytes;
+		if (limit && (!record->limit || limit < record->limit)) {
+			record->limit = limit;
+		}
 		ret = column ? sm2_psi_read_csv_row(in, record, key, column) : sm2_psi_read_text_line(in, record);
 		if (ret < 0) {
 			error_print();
@@ -199,6 +205,10 @@ static int sm2_psi_import_csv(SM2_PSI_CTX *ctx, FILE *in, int has_header, size_t
 		}
 		if (!ret) {
 			break;
+		}
+		if (sm2_psi_account_input(ctx, record->len) != 1) {
+			error_print();
+			return -1;
 		}
 		if (has_header) {
 			has_header = 0;
