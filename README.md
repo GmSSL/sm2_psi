@@ -164,3 +164,13 @@ ctest --test-dir build-omp --output-on-failure
 
 
 客户端可查询发送缓冲区余量时，两端协商使用滑动窗口。客户端收到一批即可补发一批，发送空间紧张时先读取回包。服务端每接收一批先回发再计算。用 `-verbose` 查看 `PSI sliding = 1`。无法查询余量或对端只支持整窗时，采用整窗交替收发。窗口为上限，实际在途批次还受 TCP 背压和剩余数据量限制。
+
+### 复现百兆链路测试
+
+在 macOS 或 Linux 上使用启用 OpenMP 和计时的 Release 构建，确保 `gmssl` 和 `cc` 位于 PATH 中。
+
+```bash
+ITEMS=1000000 THREADS=4 RTTS="0 20 50" WINDOWS="1 32" tests/benchmark_wan.sh build-omp/sm2_psi
+```
+
+脚本生成两端输入和临时证书，在回环地址启动限速中继，每个方向按 100Mbps 计算 TLS 字节的发送时间，并分别加入一半的目标 RTT（毫秒）。每轮用 `cmp` 核对客户端全部命中行。输出的 `real` 为客户端进程墙钟秒数，`peak_rss_mib` 为其峰值常驻内存。该模型不模拟物理链路的丢包、拥塞控制或 TCP/IP 头部开销。默认 100 万行，按需将 ITEMS 调整为 10000000 或更大。生成的文件会自动清理。
