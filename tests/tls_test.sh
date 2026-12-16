@@ -97,8 +97,9 @@ awk 'BEGIN {for(i=300;i<1500;i++) print i}' >many_s
 awk 'BEGIN {for(i=0;i<1300;i++) print i}' >many_c
 header=0 pair many_s many_c index
 grep -qF 'batch_index = 2' client.log
-awk '/recv EcdhPsiCipherBatch .*type = enc, batch_index = 0/ {got=1}
-     /send EcdhPsiCipherBatch .*type = enc, batch_index = 1/ {ok=got; exit}
+grep -qF 'window = 32' client.log
+awk '/send EcdhPsiCipherBatch .*type = enc, batch_index = 2/ {got=1}
+     /recv EcdhPsiCipherBatch .*type = enc, batch_index = 0/ {ok=got; exit}
      END {exit !ok}' client.log
 awk 'BEGIN {print "index,matched"; for(i=0;i<1300;i++) print i "," (i>=300?"true":"false")}' >many_expected
 diff -u many_expected actual

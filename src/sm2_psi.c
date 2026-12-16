@@ -263,6 +263,7 @@ int sm2_psi_ctx_init(SM2_PSI_CTX *ctx, int client, size_t limit, int verbose)
 	ctx->impl->client = client;
 	ctx->impl->max_items = limit;
 	ctx->impl->verbose = verbose;
+	ctx->impl->window = PSI_WINDOW_DEFAULT;
 	ctx->impl->threads = 1;
 	if (tls_socket_lib_init() != 1) {
 		error_print();
@@ -979,6 +980,25 @@ static uint64_t sm2_psi_rule(const SM2_PSI_CTX *ctx)
 	return 0;
 }
 
+static int sm2_psi_select_window(SM2_PSI_CTX *ctx, const uint8_t *frame, size_t len, int duplex)
+{
+	uint64_t offered;
+	if (sm2_psi_get_option(frame, len, PSI_WINDOW_FIELD, &offered) != 1) {
+		error_print();
+		return -1;
+	}
+	if (offered > PSI_WINDOW_MAX || (ctx->impl->client && offered > ctx->impl->window)) {
+		error_print();
+		return -1;
+	}
+	if (!duplex || !offered) {
+		ctx->impl->window = 1;
+	} else if (offered < ctx->impl->window) {
+		ctx->impl->window = (unsigned)offered;
+	}
+	return 1;
+}
+
 static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 {
 	uint8_t frame[PSI_FRAME_SIZE];
@@ -992,6 +1012,10 @@ static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 	}
 	if (ctx->impl->client) {
 		if (sm2_psi_encode_request(frame + 4, &len, ctx->impl->unique, 1) != 1) {
+			error_print();
+			return -1;
+		}
+		if (!error && sm2_psi_put_option(frame + 4, &len, PSI_WINDOW_FIELD, ctx->impl->window) != 1) {
 			error_print();
 			return -1;
 		}
@@ -1020,6 +1044,10 @@ static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 			fprintf(stderr, "Incompatible PSI normalization rule\n");
 			return -1;
 		}
+		if (!error && sm2_psi_select_window(ctx, frame, len, *duplex) != 1) {
+			error_print();
+			return -1;
+		}
 		sm2_psi_trace_handshake(ctx, 0, 1, 0, error);
 		if (error) {
 			error_print_msg("PSI handshake rejected with PPCA code %u\n", error);
@@ -1043,10 +1071,18 @@ static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 			error_print();
 			error = 31100101;
 		}
+		if (!error && sm2_psi_select_window(ctx, frame, len, *duplex) != 1) {
+			error_print();
+			return -1;
+		}
 		if (!error) {
 			sm2_psi_trace_handshake(ctx, 0, 0, items, 0);
 		}
 		if (sm2_psi_encode_response(frame + 4, &len, error, *duplex) != 1) {
+			error_print();
+			return -1;
+		}
+		if (!error && sm2_psi_put_option(frame + 4, &len, PSI_WINDOW_FIELD, ctx->impl->window) != 1) {
 			error_print();
 			return -1;
 		}
@@ -1066,7 +1102,7 @@ static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 		*peer_count = (size_t)items;
 	}
 	if (ctx->impl->verbose) {
-		fprintf(stderr, "PSI exchange mode = %s\n", *duplex ? "bidirectional" : "serial");
+		fprintf(stderr, "PSI exchange mode = %s, window = %u\n", *duplex ? "bidirectional" : "serial", ctx->impl->window);
 	}
 	return 1;
 }
@@ -1163,7 +1199,6 @@ static int sm2_psi_process_batch(SM2_PSI_CTX *ctx, const PSI_BATCH *batch, int d
 			memcpy(token.bytes, batch->data + i * PSI_TOKEN_SIZE, PSI_TOKEN_SIZE);
 			if (sm2_psi_table_contains(table, &token)) {
 				ctx->impl->matches[(offset + i) / 8] |= (uint8_t)(1u << ((offset + i) % 8));
-
 			}
 		}
 		PSI_TIME_END(ctx, match_ns, match_start);
@@ -1246,10 +1281,53 @@ static int sm2_psi_recv_batches(SM2_PSI_CTX *ctx, int dual, size_t expected, FIL
 	return 1;
 }
 
+typedef struct {
+	uint8_t frame[PSI_FRAME_SIZE];
+	PSI_BATCH batch;
+} PSI_PENDING;
+
+// Keep a bounded queue of received frames. Drain the sender before swapping
+// directions, even when the TCP buffers hold less than a full window.
+static int sm2_psi_pipeline(SM2_PSI_CTX *ctx, size_t expected, FILE *store, PSI_TABLE *table, PSI_PENDING *pending)
+{
+	struct sm2_psi_ctx_st *c = ctx->impl;
+	PSI_STREAM outgoing = {0}, incoming = {0};
+	while (!incoming.finished || !outgoing.finished) {
+		unsigned queued = 0;
+		for (int phase = 0; phase < 2; phase++) {
+			if (c->client == (phase == 0)) {
+				for (unsigned i = 0; i < c->window && !outgoing.finished; i++) {
+					if (sm2_psi_send_batch(ctx, c->points, c->unique, 0, &outgoing) != 1) {
+						error_print();
+						return -1;
+					}
+				}
+			} else {
+				while (queued < c->window && !incoming.finished) {
+					PSI_PENDING *p = &pending[queued++];
+					if (sm2_psi_recv_batch(ctx, p->frame, 0, expected, &incoming, &p->batch) != 1) {
+						error_print();
+						return -1;
+					}
+				}
+			}
+		}
+		// Both peers can now reblind concurrently. Point batches need no row offset.
+		for (unsigned i = 0; i < queued; i++) {
+			if (sm2_psi_process_batch(ctx, &pending[i].batch, 0, 0, store, table) != 1) {
+				error_print();
+				return -1;
+			}
+		}
+	}
+	PSI_TIMING_ADD(ctx, peer_items, incoming.items);
+	return 1;
+}
+
 static int sm2_psi_exchange_points(SM2_PSI_CTX *ctx, size_t peer_count, int duplex, FILE *store, PSI_TABLE *table)
 {
-	uint8_t buf[PSI_FRAME_SIZE];
-	PSI_STREAM outgoing = {0}, incoming = {0};
+
+
 
 	if (!duplex) {
 		if (ctx->impl->client) {
@@ -1278,31 +1356,14 @@ static int sm2_psi_exchange_points(SM2_PSI_CTX *ctx, size_t peer_count, int dupl
 		sm2_psi_abort(ctx);
 		return -1;
 	}
-	while (!incoming.finished || !outgoing.finished) {
-		int receive = !incoming.finished;
-		PSI_BATCH batch;
-
-		// Client sends first, then server. Both reblind after the exchange,
-		// so both can compute locally without concurrent TLS calls.
-		if (ctx->impl->client && !outgoing.finished && sm2_psi_send_batch(ctx, ctx->impl->points, ctx->impl->unique, 0, &outgoing) != 1) {
-			error_print();
-			return -1;
-		}
-		if (receive && sm2_psi_recv_batch(ctx, buf, 0, peer_count, &incoming, &batch) != 1) {
-			error_print();
-			return -1;
-		}
-		if (!ctx->impl->client && !outgoing.finished && sm2_psi_send_batch(ctx, ctx->impl->points, ctx->impl->unique, 0, &outgoing) != 1) {
-			error_print();
-			return -1;
-		}
-		if (receive && sm2_psi_process_batch(ctx, &batch, 0, incoming.items - batch.count, store, table) != 1) {
-			error_print();
-			return -1;
-		}
+	PSI_PENDING *pending = malloc(ctx->impl->window * sizeof(*pending));
+	if (!pending) {
+		error_print();
+		return -1;
 	}
-	PSI_TIMING_ADD(ctx, peer_items, incoming.items);
-	return 1;
+	int ret = sm2_psi_pipeline(ctx, peer_count, store, table, pending);
+	free(pending);
+	return ret;
 }
 
 static int sm2_psi_exchange(SM2_PSI_CTX *ctx, size_t peer_count, int duplex)

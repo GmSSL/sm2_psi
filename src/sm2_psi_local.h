@@ -54,6 +54,7 @@ typedef struct {
 } PSI_KEY;
 
 struct sm2_psi_ctx_st {
+	unsigned window;
 	unsigned io_timeout;
 	unsigned session_timeout;
 	uint64_t deadline;
@@ -133,6 +134,9 @@ int sm2_psi_insert_tokens(SM2_PSI_CTX *ctx, PSI_TABLE *table, const PSI_TOKEN *t
 void sm2_psi_table_cleanup(PSI_TABLE *table);
 int sm2_psi_put_option(uint8_t *out, size_t *len, unsigned field, uint64_t value);
 int sm2_psi_get_option(const uint8_t *in, size_t len, unsigned field, uint64_t *value);
+#define PSI_WINDOW_FIELD 1002
+#define PSI_WINDOW_MAX 64
+#define PSI_WINDOW_DEFAULT 32
 #define PSI_RULE_FIELD 1001
 int sm2_psi_encode_request(uint8_t *out, size_t *len, size_t count, int duplex);
 int sm2_psi_decode_request(const uint8_t *in, size_t len, uint64_t *count, int *duplex);
