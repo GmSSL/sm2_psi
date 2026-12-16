@@ -47,7 +47,17 @@ typedef struct {
 	int last;
 } PSI_BATCH;
 
+typedef struct {
+	uint8_t digest[32];
+	uint32_t index;
+} PSI_KEY;
+
 struct sm2_psi_ctx_st {
+	PSI_KEY *keys;
+	size_t key_cap;
+	size_t unique;
+	uint32_t *row_map;
+	uint32_t *order;
 	TLS_CONNECT tls;
 	TLS_CTX *client_tls;
 	tls_socket_t sock;

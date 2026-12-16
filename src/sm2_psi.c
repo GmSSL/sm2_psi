@@ -12,6 +12,7 @@
 #include <gmssl/endian.h>
 #include <gmssl/error.h>
 #include <gmssl/mem.h>
+#include <gmssl/rand.h>
 #include <gmssl/sm3.h>
 #include <gmssl/x509_cer.h>
 #include "sm2_psi_local.h"
@@ -203,6 +204,17 @@ int sm2_psi_server_port(const SM2_PSI_SERVER *server)
 	return server->impl->port;
 }
 
+static void sm2_psi_clear_keys(SM2_PSI_CTX *ctx)
+{
+	if (ctx->impl->keys) {
+		gmssl_secure_clear(ctx->impl->keys, ctx->impl->count * sizeof(PSI_KEY));
+		free(ctx->impl->keys);
+		ctx->impl->keys = NULL;
+	}
+	free(ctx->impl->order);
+	ctx->impl->order = NULL;
+}
+
 void sm2_psi_ctx_cleanup(SM2_PSI_CTX *ctx)
 {
 	if (ctx && ctx->impl) {
@@ -216,6 +228,8 @@ void sm2_psi_ctx_cleanup(SM2_PSI_CTX *ctx)
 		if (ctx->impl->rows) {
 			fclose(ctx->impl->rows);
 		}
+		sm2_psi_clear_keys(ctx);
+		free(ctx->impl->row_map);
 		free(ctx->impl->matches);
 		free(ctx->impl->header);
 		free(ctx->impl->normalize_buf);
@@ -402,19 +416,23 @@ int sm2_psi_client_connect(SM2_PSI_CTX *ctx, const SM2_PSI_CONFIG *cfg)
 	return 1;
 }
 
-int sm2_psi_hash_to_point(const uint8_t *data, size_t len, SM2_Z256_POINT *point)
+static void sm2_psi_digest(const uint8_t *data, size_t len, uint8_t digest[32])
 {
-	const sm2_z256_t one = {1, 0, 0, 0};
-	const uint64_t *p = sm2_z256_prime();
-	sm2_z256_t x;
-	uint8_t bytes[32];
 	SM3_CTX hash;
 	sm3_init(&hash);
 	if (len) {
 		sm3_update(&hash, data, len);
 	}
-	sm3_finish(&hash, bytes);
-	sm2_z256_from_bytes(x, bytes);
+	sm3_finish(&hash, digest);
+}
+
+static int sm2_psi_digest_to_point(const uint8_t digest[32], SM2_Z256_POINT *point)
+{
+	const sm2_z256_t one = {1, 0, 0, 0};
+	const uint64_t *p = sm2_z256_prime();
+	sm2_z256_t x;
+	uint8_t bytes[32];
+	sm2_z256_from_bytes(x, digest);
 	if (sm2_z256_cmp(x, p) >= 0) {
 		sm2_z256_sub(x, x, p);
 	}
@@ -431,6 +449,14 @@ int sm2_psi_hash_to_point(const uint8_t *data, size_t len, SM2_Z256_POINT *point
 		}
 		sm2_z256_modp_add(x, x, one);
 	}
+}
+
+int sm2_psi_hash_to_point(const uint8_t *data, size_t len, SM2_Z256_POINT *point)
+{
+	uint8_t digest[32];
+	sm2_psi_digest(data, len, digest);
+	int ret = sm2_psi_digest_to_point(digest, point);
+	return ret;
 }
 
 int sm2_psi_set_threads(SM2_PSI_CTX *ctx, int threads)
@@ -491,7 +517,9 @@ int sm2_psi_blind_batch(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *items, const uint8
 				continue;
 			}
 			PSI_TIME_START(hash_start);
-			if (sm2_psi_hash_to_point(items[i].data, items[i].len, &point) != 1) {
+			int ret = ctx->impl->order ? sm2_psi_digest_to_point(items[i].data, &point)
+				: sm2_psi_hash_to_point(items[i].data, items[i].len, &point);
+			if (ret != 1) {
 				errors |= HASH_ERROR;
 				continue;
 			}
@@ -582,7 +610,7 @@ int sm2_psi_store_row(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *item, const char *ro
 
 int sm2_psi_add_batch(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *items, size_t count)
 {
-	uint8_t points[PSI_INPUT_BATCH_ITEMS * PSI_POINT_SIZE];
+	struct sm2_psi_ctx_st *c = ctx->impl;
 	SM2_PSI_ITEM normalized[PSI_INPUT_BATCH_ITEMS];
 	if (!count) {
 		return 1;
@@ -594,16 +622,120 @@ int sm2_psi_add_batch(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *items, size_t count)
 		}
 		items = normalized;
 	}
-	if (sm2_psi_blind_batch(ctx, items, NULL, points, (int)count) != 1) {
+	if (c->count + count > c->key_cap) {
+		size_t cap = c->key_cap + c->key_cap / 4 + 1024;
+		if (cap > c->max_items) {
+			cap = c->max_items;
+		}
+		PSI_KEY *keys = realloc(c->keys, cap * sizeof(*keys));
+		if (!keys) {
+			error_print();
+			sm2_psi_abort(ctx);
+			return -1;
+		}
+		c->keys = keys;
+		c->key_cap = cap;
+	}
+	for (size_t i = 0; i < count; i++) {
+		if (items[i].len && !items[i].data) {
+			error_print();
+			sm2_psi_abort(ctx);
+			return -1;
+		}
+		PSI_KEY *key = &c->keys[c->count];
+		sm2_psi_digest(items[i].data, items[i].len, key->digest);
+		key->index = (uint32_t)c->count++;
+	}
+	return 1;
+}
+
+static int sm2_psi_key_cmp(const void *a, const void *b)
+{
+	int ret = memcmp(((const PSI_KEY *)a)->digest, ((const PSI_KEY *)b)->digest, 32);
+	return ret;
+}
+
+// Compact equal digests, then shuffle indices using unbiased Fisher-Yates draws.
+static int sm2_psi_prepare_set(SM2_PSI_CTX *ctx)
+{
+	struct sm2_psi_ctx_st *c = ctx->impl;
+	uint32_t randoms[64];
+	size_t left = 0;
+	if (!c->count) {
+		return 1;
+	}
+	qsort(c->keys, c->count, sizeof(PSI_KEY), sm2_psi_key_cmp);
+	if (c->client && !(c->row_map = malloc(c->count * sizeof(uint32_t)))) {
 		error_print();
 		return -1;
 	}
-	if (fwrite(points, PSI_POINT_SIZE, count, ctx->impl->points) != count) {
+	for (size_t i = 0; i < c->count; i++) {
+		uint32_t row = c->keys[i].index;
+		if (!c->unique || sm2_psi_key_cmp(&c->keys[c->unique - 1], &c->keys[i])) {
+			c->keys[c->unique++] = c->keys[i];
+		}
+		if (c->client) {
+			c->row_map[row] = (uint32_t)c->unique - 1;
+		}
+	}
+	if (!(c->order = malloc(c->unique * sizeof(uint32_t)))) {
 		error_print();
-		sm2_psi_abort(ctx);
 		return -1;
 	}
-	ctx->impl->count += count;
+	for (uint32_t i = 0; i < c->unique; i++) {
+		uint32_t n = i + 1, x;
+		do {
+			if (!left) {
+				if (rand_bytes((uint8_t *)randoms, sizeof(randoms)) != 1) {
+					error_print();
+					return -1;
+				}
+				left = 64;
+			}
+			x = randoms[--left];
+		} while (x < (0u - n) % n);
+		uint32_t j = x % n;
+		if (i != j) {
+			c->order[i] = c->order[j];
+		}
+		c->order[j] = i;
+	}
+	if (c->client) {
+		for (uint32_t i = 0; i < c->unique; i++) {
+			c->keys[c->order[i]].index = i;
+		}
+		for (size_t i = 0; i < c->count; i++) {
+			c->row_map[i] = c->keys[c->row_map[i]].index;
+		}
+	}
+	return 1;
+}
+
+static int sm2_psi_blind_set(SM2_PSI_CTX *ctx)
+{
+	struct sm2_psi_ctx_st *c = ctx->impl;
+	SM2_PSI_ITEM items[PSI_BATCH_ITEMS];
+	uint8_t points[PSI_BATCH_ITEMS * PSI_POINT_SIZE];
+	for (size_t i = 0; i < c->unique; ) {
+		size_t n = c->unique - i;
+		if (n > PSI_BATCH_ITEMS) {
+			n = PSI_BATCH_ITEMS;
+		}
+		for (size_t j = 0; j < n; j++) {
+			items[j].data = c->keys[c->order[i+j]].digest;
+			items[j].len = 32;
+		}
+		if (sm2_psi_blind_batch(ctx, items, NULL, points, (int)n) != 1) {
+			error_print();
+			return -1;
+		}
+		if (fwrite(points, PSI_POINT_SIZE, n, c->points) != n) {
+			error_print();
+			return -1;
+		}
+		i += n;
+	}
+	sm2_psi_clear_keys(ctx);
 	return 1;
 }
 
@@ -731,7 +863,7 @@ static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 	uint64_t items = 0;
 	unsigned error = 0;
 	if (ctx->impl->client) {
-		if (sm2_psi_encode_request(frame + 4, &len, ctx->impl->count, 1) != 1) {
+		if (sm2_psi_encode_request(frame + 4, &len, ctx->impl->unique, 1) != 1) {
 			error_print();
 			return -1;
 		}
@@ -739,7 +871,7 @@ static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 			error_print();
 			return -1;
 		}
-		sm2_psi_trace_handshake(ctx, 1, 0, ctx->impl->count, 0);
+		sm2_psi_trace_handshake(ctx, 1, 0, ctx->impl->unique, 0);
 		if (sm2_psi_recv_frame(ctx, frame, &len) != 1) {
 			error_print();
 			return -1;
@@ -881,7 +1013,7 @@ static int sm2_psi_process_batch(SM2_PSI_CTX *ctx, const PSI_BATCH *batch, int d
 			memcpy(token.bytes, batch->data + i * PSI_TOKEN_SIZE, PSI_TOKEN_SIZE);
 			if (sm2_psi_table_contains(table, &token)) {
 				ctx->impl->matches[(offset + i) / 8] |= (uint8_t)(1u << ((offset + i) % 8));
-				PSI_TIMING_ADD(ctx, matched_items, 1);
+
 			}
 		}
 		PSI_TIME_END(ctx, match_ns, match_start);
@@ -971,7 +1103,7 @@ static int sm2_psi_exchange_points(SM2_PSI_CTX *ctx, size_t peer_count, int dupl
 
 	if (!duplex) {
 		if (ctx->impl->client) {
-			if (sm2_psi_send_batches(ctx, ctx->impl->points, ctx->impl->count, 0) != 1) {
+			if (sm2_psi_send_batches(ctx, ctx->impl->points, ctx->impl->unique, 0) != 1) {
 				error_print();
 				return -1;
 			}
@@ -985,7 +1117,7 @@ static int sm2_psi_exchange_points(SM2_PSI_CTX *ctx, size_t peer_count, int dupl
 			error_print();
 			return -1;
 		}
-		if (sm2_psi_send_batches(ctx, ctx->impl->points, ctx->impl->count, 0) != 1) {
+		if (sm2_psi_send_batches(ctx, ctx->impl->points, ctx->impl->unique, 0) != 1) {
 			error_print();
 			return -1;
 		}
@@ -1002,7 +1134,7 @@ static int sm2_psi_exchange_points(SM2_PSI_CTX *ctx, size_t peer_count, int dupl
 
 		// Client sends first, then server. Both reblind after the exchange,
 		// so both can compute locally without concurrent TLS calls.
-		if (ctx->impl->client && !outgoing.finished && sm2_psi_send_batch(ctx, ctx->impl->points, ctx->impl->count, 0, &outgoing) != 1) {
+		if (ctx->impl->client && !outgoing.finished && sm2_psi_send_batch(ctx, ctx->impl->points, ctx->impl->unique, 0, &outgoing) != 1) {
 			error_print();
 			return -1;
 		}
@@ -1010,7 +1142,7 @@ static int sm2_psi_exchange_points(SM2_PSI_CTX *ctx, size_t peer_count, int dupl
 			error_print();
 			return -1;
 		}
-		if (!ctx->impl->client && !outgoing.finished && sm2_psi_send_batch(ctx, ctx->impl->points, ctx->impl->count, 0, &outgoing) != 1) {
+		if (!ctx->impl->client && !outgoing.finished && sm2_psi_send_batch(ctx, ctx->impl->points, ctx->impl->unique, 0, &outgoing) != 1) {
 			error_print();
 			return -1;
 		}
@@ -1027,7 +1159,7 @@ static int sm2_psi_exchange(SM2_PSI_CTX *ctx, size_t peer_count, int duplex)
 {
 	if (ctx->impl->client) {
 		PSI_TABLE table = {0};
-		if (ctx->impl->count && !(ctx->impl->matches = calloc((ctx->impl->count + 7) / 8, 1))) {
+		if (ctx->impl->unique && !(ctx->impl->matches = calloc((ctx->impl->unique + 7) / 8, 1))) {
 			error_print();
 			sm2_psi_abort(ctx);
 			return -1;
@@ -1037,7 +1169,7 @@ static int sm2_psi_exchange(SM2_PSI_CTX *ctx, size_t peer_count, int duplex)
 			sm2_psi_table_cleanup(&table);
 			return -1;
 		}
-		if (sm2_psi_recv_batches(ctx, 1, ctx->impl->count, NULL, &table) != 1) {
+		if (sm2_psi_recv_batches(ctx, 1, ctx->impl->unique, NULL, &table) != 1) {
 			error_print();
 			sm2_psi_table_cleanup(&table);
 			return -1;
@@ -1083,6 +1215,11 @@ int sm2_psi_run(SM2_PSI_CTX *ctx)
 		sm2_psi_abort(ctx);
 		return -1;
 	}
+	if (sm2_psi_prepare_set(ctx) != 1) {
+		error_print();
+		sm2_psi_abort(ctx);
+		return -1;
+	}
 	PSI_TIME_START(handshake_start);
 	if (sm2_psi_negotiate(ctx, &peer_count, &duplex) != 1) {
 		error_print();
@@ -1090,6 +1227,11 @@ int sm2_psi_run(SM2_PSI_CTX *ctx)
 		return -1;
 	}
 	PSI_TIME_END(ctx, psi_handshake_ns, handshake_start);
+	if (sm2_psi_blind_set(ctx) != 1) {
+		error_print();
+		sm2_psi_abort(ctx);
+		return -1;
+	}
 	if (sm2_psi_exchange(ctx, peer_count, duplex) != 1) {
 		error_print();
 		sm2_psi_abort(ctx);
@@ -1115,6 +1257,13 @@ int sm2_psi_run(SM2_PSI_CTX *ctx)
 	}
 	ctx->impl->points = NULL;
 	sm2_psi_disconnect(ctx);
+#ifdef SM2_PSI_ENABLE_TIMING
+	if (ctx->impl->client) {
+		for (size_t i = 0; i < ctx->impl->count; i++) {
+			PSI_TIMING_ADD(ctx, matched_items, sm2_psi_matched(ctx, i));
+		}
+	}
+#endif
 	ctx->impl->state = PSI_DONE;
 	PSI_TIME_END(ctx, run_ns, run_start);
 	return 1;
@@ -1122,6 +1271,7 @@ int sm2_psi_run(SM2_PSI_CTX *ctx)
 
 int sm2_psi_matched(const SM2_PSI_CTX *ctx, size_t index)
 {
+	index = ctx->impl->row_map[index];
 	int matched = (ctx->impl->matches[index / 8] >> (index % 8)) & 1;
 	return matched;
 }
