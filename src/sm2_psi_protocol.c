@@ -346,6 +346,34 @@ static int sm2_psi_has_suite(READER r, unsigned number)
 	return found;
 }
 
+int sm2_psi_put_option(uint8_t *out, size_t *len, unsigned field, uint64_t value)
+{
+	WRITER w = {out, PSI_PAYLOAD_SIZE, *len};
+	if (*len > PSI_PAYLOAD_SIZE) {
+		error_print();
+		return -1;
+	}
+	if (sm2_psi_put_int(&w, field, value) != 1) {
+		error_print();
+		return -1;
+	}
+	*len = w.len;
+	return 1;
+}
+
+int sm2_psi_get_option(const uint8_t *in, size_t len, unsigned field, uint64_t *value)
+{
+	READER r = {in, len};
+	FIELD f;
+	int ret = sm2_psi_field_get(r, field, 0, &f);
+	if (ret < 0 || (ret && !f.value)) {
+		error_print();
+		return -1;
+	}
+	*value = ret ? f.value : 0;
+	return 1;
+}
+
 int sm2_psi_encode_request(uint8_t *out, size_t *len, size_t count, int duplex)
 {
 	uint8_t eb[32], ib[32], sb[16];

@@ -33,6 +33,7 @@ static void sm2_psi_usage(FILE *out)
 		"    -in file                  Input CSV or text file, use - for stdin\n"
 		"    -header                   Skip the first input record and retain the client header in rows mode\n"
 		"    -column num               Match column, starting at 1 (default). Use 0 for whole text lines\n"
+		"    -strict_normalize         Require peer confirmation of the key rule\n"
 		"    -normalize str            Key normalization, use the same mode on both sides\n"
 		"                                  none      Exact match (default)\n"
 		"                                  trim      Trim ASCII whitespace\n"
@@ -144,6 +145,10 @@ int main(int argc, char **argv)
 	for (int i = 2; i < argc; i++) {
 		const char *opt = argv[i];
 		const char *arg;
+		if (!strcmp(opt, "-strict_normalize")) {
+			cfg.strict_normalize = 1;
+			continue;
+		}
 		if (!strcmp(opt, "-verbose")) {
 			cfg.verbose = 1;
 			continue;

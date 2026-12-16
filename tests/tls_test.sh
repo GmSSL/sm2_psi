@@ -26,7 +26,7 @@ cd "$work_dir"
 pair() {
 	local server=$1 client=$2 mode=${3:-rows} sc=${sc:-1} cc=${cc:-1}
 	local header=${header:-1} name=${name:-localhost} rc=0 sr=0 port fmt
-	local opts=(-ca ca.pem -normalize "${norm:-none}" -verbose)
+	local opts=(-ca ca.pem -verbose)
 	echo "$transport $server $client $mode" >&2
 	if [[ $transport == socketpair ]]; then
 		case $mode in rows) fmt=0;; index) fmt=1;; key) fmt=2;; esac
@@ -36,7 +36,7 @@ pair() {
 	else
 		if (( header )); then opts+=(-header); fi
 		: >server.log
-		"$psi" server "${opts[@]}" -port 0 -cert server.pem -key server.key \
+		"$psi" server "${opts[@]}" -normalize "${sn:-${norm:-none}}" -strict_normalize -port 0 -cert server.pem -key server.key \
 			-in "$server" -column "$sc" -threads "${st:-1}" >server.out 2>server.log &
 		server_pid=$!
 		for ((i=0; i<100; i++)); do
@@ -46,7 +46,7 @@ pair() {
 			sleep 0.05
 		done
 		[[ -n $port ]]
-		"$psi" client "${opts[@]}" -port "$port" -server_name "$name" -cert client.pem \
+		"$psi" client "${opts[@]}" -normalize "${norm:-none}" -strict_normalize -port "$port" -server_name "$name" -cert client.pem \
 			-key client.key -in "$client" -column "$cc" -threads "${ct:-1}" \
 			-format "$mode" >actual 2>client.log || rc=$?
 		wait "$server_pid" || sr=$?
@@ -142,6 +142,8 @@ else
 	expect 'a B \n'
 	printf '1\n0\n-2\n' >numbers
 	printf ' +0001\n1\n-000\n-02\n2\n' >input
+	reject=1 header=0 sc=0 cc=0 sn=none norm=number pair numbers - <input
+	grep -q 'Incompatible PSI normalization' server.log
 	header=0 sc=0 cc=0 norm=number pair numbers - <input
 	expect ' +0001\n1\n-000\n-02\n'
 	reject=1 header=0 sc=0 cc=0 norm=number pair numbers - <<<1.5

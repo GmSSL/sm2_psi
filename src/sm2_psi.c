@@ -26,6 +26,8 @@ struct sm2_psi_server_st {
 	int socket_lib;
 	int port;
 	int verbose;
+	int strict_normalize;
+	uint32_t rule_id;
 	size_t max_items;
 };
 
@@ -152,6 +154,8 @@ int sm2_psi_server_init(SM2_PSI_SERVER *server, const SM2_PSI_CONFIG *cfg)
 		return -1;
 	}
 	server->impl->sock = tls_socket_invalid();
+	server->impl->strict_normalize = cfg->strict_normalize;
+	server->impl->rule_id = cfg->rule_id;
 	server->impl->max_items = sm2_psi_max_items(cfg);
 	server->impl->verbose = cfg->verbose;
 	if (tls_socket_lib_init() != 1) {
@@ -350,6 +354,8 @@ int sm2_psi_server_accept(SM2_PSI_SERVER *server, SM2_PSI_CTX *ctx)
 		error_print();
 		return -1;
 	}
+	ctx->impl->strict_normalize = server->impl->strict_normalize;
+	ctx->impl->rule_id = server->impl->rule_id;
 	if (tls_socket_accept(server->impl->sock, &addr, &ctx->impl->sock) != 1) {
 		error_print();
 		sm2_psi_ctx_cleanup(ctx);
@@ -383,6 +389,8 @@ int sm2_psi_client_connect(SM2_PSI_CTX *ctx, const SM2_PSI_CONFIG *cfg)
 		error_print();
 		return -1;
 	}
+	ctx->impl->strict_normalize = cfg->strict_normalize;
+	ctx->impl->rule_id = cfg->rule_id;
 	if (!(ctx->impl->client_tls = calloc(1, sizeof(*ctx->impl->client_tls)))) {
 		error_print();
 		sm2_psi_ctx_cleanup(ctx);
@@ -856,14 +864,37 @@ static void sm2_psi_trace_handshake(SM2_PSI_CTX *ctx, int sending, int response,
 	fputs(" }\n", stderr);
 }
 
+static uint64_t sm2_psi_rule(const SM2_PSI_CTX *ctx)
+{
+	SM2_PSI_NORMALIZER fn = ctx->impl->normalize;
+	if (ctx->impl->rule_id) {
+		uint64_t id = UINT64_C(0x100000000) + ctx->impl->rule_id;
+		return id;
+	}
+	if (!fn) return 1;
+	if (fn == sm2_psi_normalize_trim) return 2;
+	if (fn == sm2_psi_normalize_lower) return 3;
+	if (fn == sm2_psi_normalize_number) return 4;
+	return 0;
+}
+
 static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 {
 	uint8_t frame[PSI_FRAME_SIZE];
 	size_t len;
 	uint64_t items = 0;
 	unsigned error = 0;
+	uint64_t rule = sm2_psi_rule(ctx), remote = 0;
+	if (!rule && ctx->impl->strict_normalize) {
+		error_print();
+		return -1;
+	}
 	if (ctx->impl->client) {
 		if (sm2_psi_encode_request(frame + 4, &len, ctx->impl->unique, 1) != 1) {
+			error_print();
+			return -1;
+		}
+		if (rule && !error && sm2_psi_put_option(frame + 4, &len, PSI_RULE_FIELD, rule) != 1) {
 			error_print();
 			return -1;
 		}
@@ -880,6 +911,14 @@ static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 			error_print();
 			return -1;
 		}
+		if (sm2_psi_get_option(frame, len, PSI_RULE_FIELD, &remote) != 1) {
+			error_print();
+			return -1;
+		}
+		if (!error && (remote || ctx->impl->strict_normalize) && remote != rule) {
+			fprintf(stderr, "Incompatible PSI normalization rule\n");
+			return -1;
+		}
 		sm2_psi_trace_handshake(ctx, 0, 1, 0, error);
 		if (error) {
 			error_print_msg("PSI handshake rejected with PPCA code %u\n", error);
@@ -893,6 +932,12 @@ static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 		if (sm2_psi_decode_request(frame, len, &items, duplex) != 1) {
 			error_print();
 			error = 31100203;
+		} else if (sm2_psi_get_option(frame, len, PSI_RULE_FIELD, &remote) != 1) {
+			error_print();
+			return -1;
+		} else if ((remote || ctx->impl->strict_normalize) && remote != rule) {
+			fprintf(stderr, "Incompatible PSI normalization rule\n");
+			error = 31100203;
 		} else if (items > ctx->impl->max_items) {
 			error_print();
 			error = 31100101;
@@ -901,6 +946,10 @@ static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 			sm2_psi_trace_handshake(ctx, 0, 0, items, 0);
 		}
 		if (sm2_psi_encode_response(frame + 4, &len, error, *duplex) != 1) {
+			error_print();
+			return -1;
+		}
+		if (rule && !error && sm2_psi_put_option(frame + 4, &len, PSI_RULE_FIELD, rule) != 1) {
 			error_print();
 			return -1;
 		}

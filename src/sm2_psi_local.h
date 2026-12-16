@@ -64,6 +64,8 @@ struct sm2_psi_ctx_st {
 	int socket_lib;
 	int client;
 	int verbose;
+	int strict_normalize;
+	uint32_t rule_id;
 	int state;
 	int csv_header_seen;
 	int raw_items;
@@ -116,6 +118,9 @@ int sm2_psi_table_insert(PSI_TABLE *table, const PSI_TOKEN *token);
 int sm2_psi_table_contains(const PSI_TABLE *table, const PSI_TOKEN *token);
 int sm2_psi_insert_tokens(SM2_PSI_CTX *ctx, PSI_TABLE *table, const PSI_TOKEN *tokens, size_t count);
 void sm2_psi_table_cleanup(PSI_TABLE *table);
+int sm2_psi_put_option(uint8_t *out, size_t *len, unsigned field, uint64_t value);
+int sm2_psi_get_option(const uint8_t *in, size_t len, unsigned field, uint64_t *value);
+#define PSI_RULE_FIELD 1001
 int sm2_psi_encode_request(uint8_t *out, size_t *len, size_t count, int duplex);
 int sm2_psi_decode_request(const uint8_t *in, size_t len, uint64_t *count, int *duplex);
 int sm2_psi_encode_response(uint8_t *out, size_t *len, unsigned error, int duplex);
