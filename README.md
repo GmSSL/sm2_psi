@@ -174,3 +174,11 @@ ITEMS=1000000 THREADS=4 RTTS="0 20 50" WINDOWS="1 32" tests/benchmark_wan.sh bui
 ```
 
 脚本生成两端输入和临时证书，在回环地址启动限速中继，每个方向按 100Mbps 计算 TLS 字节的发送时间，并分别加入一半的目标 RTT（毫秒）。每轮用 `cmp` 核对客户端全部命中行。输出的 `real` 为客户端进程墙钟秒数，`peak_rss_mib` 为其峰值常驻内存。该模型不模拟物理链路的丢包、拥塞控制或 TCP/IP 头部开销。默认 100 万行，按需将 ITEMS 调整为 10000000 或更大。生成的文件会自动清理。
+
+### 回归旧版本
+
+保留原版 `ca8e3d3` 的可执行文件后，运行以下命令。脚本在两个方向验证默认模式的回退、重复行保留，以及严格模式对缺少规则标识的旧端的拒绝。
+
+```bash
+tests/compatibility.sh build/sm2_psi /path/to/legacy/sm2_psi
+```
