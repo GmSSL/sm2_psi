@@ -7,7 +7,9 @@ psi=${1:-"$dir/../build/sm2_psi"}
 gmssl=${GMSSL:-gmssl}
 threads=${THREADS:-1}
 n=${ITEMS:-1000000}
-[[ $n =~ ^[1-9][0-9]*$ ]]
+unique=${UNIQUE:-$n}
+[[ $n =~ ^[1-9][0-9]*$ && $unique =~ ^[1-9][0-9]*$ ]]
+((unique <= n && n <= 2147483647))
 work_dir=$(mktemp -d)
 s= r=
 cleanup() {
@@ -27,10 +29,10 @@ source "$dir/test_certs.sh"
 cc -O2 -std=c99 -Wall -Wextra "$dir/sm2_psi_wan.c" -o "$work_dir/relay"
 for side in server client; do
 	first=0
-	if [[ $side == client ]]; then first=$((n/2)); fi
-	awk -v a="$first" -v n="$n" 'BEGIN { for(i=0;i<n;i++) printf "%012d\n",a+i }' >"$work_dir/$side.csv"
+	if [[ $side == client ]]; then first=$((unique/2)); fi
+	awk -v a="$first" -v n="$n" -v u="$unique" 'BEGIN { for(i=0;i<n;i++) printf "%012d\n",a+(i%u) }' >"$work_dir/$side.csv"
 done
-tail -n "$((n-n/2))" "$work_dir/server.csv" >"$work_dir/expected"
+awk -v u="$unique" '$1+0 < u' "$work_dir/client.csv" >"$work_dir/expected"
 wait_port() {
 	local port
 	for ((i=0;i<300;i++)); do
@@ -43,7 +45,7 @@ wait_port() {
 }
 for rtt in ${RTTS:-0 20 50}; do
 	for w in ${WINDOWS:-1 32}; do
-		echo "items=$n threads=$threads rtt_ms=$rtt window=$w mbps=100"
+		echo "items=$n unique=$unique threads=$threads rtt_ms=$rtt window=$w mbps=100"
 		opts=(-ca "$work_dir/ca.pem" -column 0 -threads "$threads" -window "$w" -io_timeout 3600 -max_items "$n")
 		: >"$work_dir/server.log"
 		"$psi" server "${opts[@]}" -port 0 -key "$work_dir/server.key" -cert "$work_dir/server.pem" \

@@ -182,3 +182,9 @@ ITEMS=1000000 THREADS=4 RTTS="0 20 50" WINDOWS="1 32" tests/benchmark_wan.sh bui
 ```bash
 tests/compatibility.sh build/sm2_psi /path/to/legacy/sm2_psi
 ```
+
+`UNIQUE` 指定每端不同键的数量，默认等于 `ITEMS`。下面的命令每端生成 1000 万行，10 万个不同键各重复 100 次，预期输出 500 万行。此测试重点验证重复数据的资源占用和输出顺序。测试 1000 万个不同键时去掉 `UNIQUE`。
+
+```bash
+ITEMS=10000000 UNIQUE=100000 THREADS=4 RTTS=20 WINDOWS=32 tests/benchmark_wan.sh build-omp/sm2_psi
+```
