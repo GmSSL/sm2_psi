@@ -87,6 +87,8 @@ struct sm2_psi_ctx_st {
 	sm2_z256_t secret;
 	FILE *points;
 	FILE *rows;
+	int output_only;
+	SM2_PSI_CSV_FORMAT output;
 	uint8_t *matches;
 	char *header;
 	size_t headerlen;

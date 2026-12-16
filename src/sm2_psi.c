@@ -490,6 +490,28 @@ int sm2_psi_hash_to_point(const uint8_t *data, size_t len, SM2_Z256_POINT *point
 	return ret;
 }
 
+int sm2_psi_set_output(SM2_PSI_CTX *ctx, SM2_PSI_CSV_FORMAT format)
+{
+	if (!ctx || !ctx->impl || !ctx->impl->client || ctx->impl->state != PSI_INPUT || ctx->impl->count
+		|| ctx->impl->csv_header_seen || ctx->impl->output_only
+		|| (format != SM2_PSI_CSV_ROWS && format != SM2_PSI_CSV_INDEX && format != SM2_PSI_CSV_KEY)) {
+		error_print();
+		return -1;
+	}
+	if (format == SM2_PSI_CSV_INDEX) {
+		FILE *rows = ctx->impl->rows;
+		ctx->impl->rows = NULL;
+		if (fclose(rows) != 0) {
+			error_print();
+			sm2_psi_abort(ctx);
+			return -1;
+		}
+	}
+	ctx->impl->output = format;
+	ctx->impl->output_only = 1;
+	return 1;
+}
+
 int sm2_psi_set_threads(SM2_PSI_CTX *ctx, int threads)
 {
 	if (!ctx || !ctx->impl || ctx->impl->state != PSI_INPUT || threads < 1) {
@@ -645,21 +667,30 @@ int sm2_psi_store_row(SM2_PSI_CTX *ctx, const SM2_PSI_ITEM *item, const char *ro
 	if (!ctx->impl->client) {
 		return 1;
 	}
-	if (sm2_psi_account_temp(ctx, sizeof(lengths) + (uint64_t)item->len + rowlen) != 1) {
+	struct sm2_psi_ctx_st *c = ctx->impl;
+	if (!c->rows) {
+		return 1;
+	}
+	size_t offset = c->output_only && c->output == SM2_PSI_CSV_ROWS;
+	size_t bytes = c->output_only ? sizeof(size_t) : sizeof(lengths);
+	if (c->output_only) {
+		lengths[1-offset] = 0;
+	}
+	if (sm2_psi_account_temp(ctx, bytes + (uint64_t)lengths[0] + lengths[1]) != 1) {
 		error_print();
 		return -1;
 	}
-	if (fwrite(lengths, sizeof(lengths), 1, ctx->impl->rows) != 1) {
+	if (fwrite(lengths + offset, bytes, 1, c->rows) != 1) {
 		error_print();
 		sm2_psi_abort(ctx);
 		return -1;
 	}
-	if (item->len && fwrite(item->data, 1, item->len, ctx->impl->rows) != item->len) {
+	if (lengths[0] && fwrite(item->data, 1, item->len, ctx->impl->rows) != item->len) {
 		error_print();
 		sm2_psi_abort(ctx);
 		return -1;
 	}
-	if (rowlen && fwrite(row, 1, rowlen, ctx->impl->rows) != rowlen) {
+	if (lengths[1] && fwrite(row, 1, rowlen, ctx->impl->rows) != rowlen) {
 		error_print();
 		sm2_psi_abort(ctx);
 		return -1;

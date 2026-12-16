@@ -110,6 +110,8 @@ int sm2_psi_server_accept(SM2_PSI_SERVER *server, SM2_PSI_CTX *ctx);
 int sm2_psi_client_connect(SM2_PSI_CTX *ctx, const SM2_PSI_CONFIG *config);
 void sm2_psi_ctx_cleanup(SM2_PSI_CTX *ctx);
 
+// Optional before input. Without this call all output formats remain available.
+int sm2_psi_set_output(SM2_PSI_CTX *ctx, SM2_PSI_CSV_FORMAT format);
 int sm2_psi_set_threads(SM2_PSI_CTX *ctx, int threads);
 
 // Set before input. NULL selects exact matching. The caller owns arg.

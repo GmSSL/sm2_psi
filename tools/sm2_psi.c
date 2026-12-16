@@ -334,6 +334,10 @@ int main(int argc, char **argv)
 			goto end;
 		}
 	}
+	if (client && sm2_psi_set_output(&ctx, format) != 1) {
+		error_print();
+		goto end;
+	}
 	if (sm2_psi_set_threads(&ctx, threads) != 1) {
 		error_print();
 		goto end;

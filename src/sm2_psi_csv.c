@@ -212,7 +212,8 @@ static int sm2_psi_import_csv(SM2_PSI_CTX *ctx, FILE *in, int has_header, size_t
 		}
 		if (has_header) {
 			has_header = 0;
-			if (ctx->impl->client && !ctx->impl->csv_header_seen) {
+			if (ctx->impl->client && !ctx->impl->csv_header_seen
+				&& (!ctx->impl->output_only || ctx->impl->output == SM2_PSI_CSV_ROWS)) {
 				ctx->impl->header = record->data;
 				ctx->impl->headerlen = record->len;
 				ctx->impl->csv_header_seen = 1;
@@ -378,6 +379,7 @@ int sm2_psi_write_csv(SM2_PSI_CTX *ctx, FILE *out, SM2_PSI_CSV_FORMAT format)
 	CSV_BUFFER key = {0};
 	if (!ctx || !ctx->impl || !ctx->impl->client || ctx->impl->state != PSI_DONE || !out
 		|| (format != SM2_PSI_CSV_ROWS && format != SM2_PSI_CSV_INDEX && format != SM2_PSI_CSV_KEY)
+		|| (ctx->impl->output_only && format != SM2_PSI_CSV_INDEX && format != ctx->impl->output)
 		|| (format == SM2_PSI_CSV_ROWS && ctx->impl->raw_items)) {
 		error_print();
 		return -1;
@@ -411,7 +413,10 @@ int sm2_psi_write_csv(SM2_PSI_CTX *ctx, FILE *out, SM2_PSI_CSV_FORMAT format)
 		for (size_t i = 0; i < ctx->impl->count; i++) {
 			size_t lens[2];
 			int matched = sm2_psi_matched(ctx, i);
-			if (fread(lens, sizeof(lens), 1, ctx->impl->rows) != 1) {
+			size_t offset = ctx->impl->output_only && format == SM2_PSI_CSV_ROWS;
+			size_t bytes = ctx->impl->output_only ? sizeof(size_t) : sizeof(lens);
+			lens[0] = lens[1] = 0;
+			if (fread(lens + offset, bytes, 1, ctx->impl->rows) != 1) {
 				error_print();
 				free(key.data);
 				return -1;
