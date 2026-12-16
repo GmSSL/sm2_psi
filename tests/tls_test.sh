@@ -37,7 +37,7 @@ pair() {
 		if (( header )); then opts+=(-header); fi
 		if [[ -n ${limit_arg:-} ]]; then opts+=("$limit_arg" "$limit_value"); fi
 		: >server.log
-		"$psi" server "${opts[@]}" -normalize "${sn:-${norm:-none}}" -strict_normalize -port 0 -cert server.pem -key server.key \
+		"$psi" server -window "${sw:-32}" "${opts[@]}" -normalize "${sn:-${norm:-none}}" -strict_normalize -port 0 -cert server.pem -key server.key \
 			-in "$server" -column "$sc" -threads "${st:-1}" >server.out 2>server.log &
 		server_pid=$!
 		for ((i=0; i<100; i++)); do
@@ -47,7 +47,7 @@ pair() {
 			sleep 0.05
 		done
 		[[ -n $port ]]
-		"$psi" client -connect_timeout 5 "${opts[@]}" -normalize "${norm:-none}" -strict_normalize -port "$port" -server_name "$name" -cert client.pem \
+		"$psi" client -window "${cw:-32}" -connect_timeout 5 "${opts[@]}" -normalize "${norm:-none}" -strict_normalize -port "$port" -server_name "$name" -cert client.pem \
 			-key client.key -in "$client" -column "$cc" -threads "${ct:-1}" \
 			-format "$mode" >actual 2>client.log || rc=$?
 		wait "$server_pid" || sr=$?
@@ -103,6 +103,19 @@ awk '/send EcdhPsiCipherBatch .*type = enc, batch_index = 2/ {got=1}
      END {exit !ok}' client.log
 awk 'BEGIN {print "index,matched"; for(i=0;i<1300;i++) print i "," (i>=300?"true":"false")}' >many_expected
 diff -u many_expected actual
+if [[ $transport == tcp ]]; then
+	for n in 1 2 64; do
+		sw=$n cw=64 header=0 pair many_s many_c index
+		grep -q "window = $n$" client.log
+		diff -u many_expected actual
+	done
+	sw=32 cw=2 header=0 pair many_s many_c index
+	grep -q 'window = 2$' server.log
+	diff -u many_expected actual
+	for n in 0 65 -1 abc; do
+		if "$psi" client -window "$n" 2>client.log; then exit 1; fi
+	done
+fi
 threads=1
 if [[ $openmp == 1 && $transport == tcp ]]; then
 	threads=2

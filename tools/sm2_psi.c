@@ -39,6 +39,7 @@ static void sm2_psi_usage(FILE *out)
 		"                                  trim      Trim ASCII whitespace\n"
 		"                                  lower     Trim and lowercase ASCII letters\n"
 		"                                  number    Normalize signed decimal integers\n"
+		"    -window n                 Batches per window, 1..64, default 32\n"
 		"    -max_items n              Maximum rows per side, default 16000000\n"
 		"    -max_key n                Maximum bytes per key, before and after normalization\n"
 		"    -max_row n                Maximum bytes per input record\n"
@@ -241,7 +242,7 @@ int main(int argc, char **argv)
 				error_print();
 				return EXIT_FAILURE;
 			}
-		} else if (!strcmp(opt, "-threads") || !strcmp(opt, "-io_timeout") || !strcmp(opt, "-session_timeout")
+		} else if (!strcmp(opt, "-window") || !strcmp(opt, "-threads") || !strcmp(opt, "-io_timeout") || !strcmp(opt, "-session_timeout")
 			|| (client && !strcmp(opt, "-connect_timeout"))) {
 			char *end;
 			long value;
@@ -253,7 +254,13 @@ int main(int argc, char **argv)
 				sm2_psi_usage(stderr);
 				return EXIT_FAILURE;
 			}
-			if (!strcmp(opt, "-io_timeout")) cfg.io_timeout = (unsigned)value;
+			if (!strcmp(opt, "-window")) {
+				if (value > 64) {
+					error_print();
+					return EXIT_FAILURE;
+				}
+				cfg.window = (unsigned)value;
+			} else if (!strcmp(opt, "-io_timeout")) cfg.io_timeout = (unsigned)value;
 			else if (!strcmp(opt, "-connect_timeout")) cfg.connect_timeout = (unsigned)value;
 			else if (!strcmp(opt, "-session_timeout")) cfg.session_timeout = (unsigned)value;
 			else threads = (int)value;

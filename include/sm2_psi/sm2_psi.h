@@ -47,6 +47,7 @@ typedef struct {
 	const char *server_name;
 	size_t max_items;
 	int verbose;
+	unsigned window; // 0 selects the default. Otherwise 1..64 batches.
 	unsigned connect_timeout;
 	unsigned io_timeout;
 	unsigned session_timeout;

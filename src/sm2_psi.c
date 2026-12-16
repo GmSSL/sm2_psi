@@ -27,6 +27,7 @@ struct sm2_psi_server_st {
 	int port;
 	int verbose;
 	SM2_PSI_LIMITS limits;
+	unsigned window;
 	unsigned io_timeout;
 	unsigned session_timeout;
 	int strict_normalize;
@@ -60,7 +61,7 @@ void sm2_psi_abort(SM2_PSI_CTX *ctx)
 static int sm2_psi_config_valid(const SM2_PSI_CONFIG *cfg, int client)
 {
 	int valid = cfg && cfg->host && *cfg->host && cfg->port >= client && cfg->port <= 65535
-		&& cfg->ca_cert_file && cfg->cert_file && cfg->key_file && cfg->key_password && cfg->max_items <= INT32_MAX
+		&& cfg->ca_cert_file && cfg->cert_file && cfg->key_file && cfg->key_password && cfg->window <= PSI_WINDOW_MAX && cfg->max_items <= INT32_MAX
 		&& cfg->max_items <= SIZE_MAX / sizeof(PSI_KEY);
 	return valid;
 }
@@ -157,6 +158,7 @@ int sm2_psi_server_init(SM2_PSI_SERVER *server, const SM2_PSI_CONFIG *cfg)
 		return -1;
 	}
 	server->impl->sock = tls_socket_invalid();
+	server->impl->window = cfg->window ? cfg->window : PSI_WINDOW_DEFAULT;
 	server->impl->limits = cfg->limits;
 	server->impl->io_timeout = cfg->io_timeout;
 	server->impl->session_timeout = cfg->session_timeout;
@@ -370,6 +372,7 @@ int sm2_psi_server_accept(SM2_PSI_SERVER *server, SM2_PSI_CTX *ctx)
 		error_print();
 		return -1;
 	}
+	ctx->impl->window = server->impl->window;
 	ctx->impl->limits = server->impl->limits;
 	ctx->impl->io_timeout = server->impl->io_timeout;
 	ctx->impl->session_timeout = server->impl->session_timeout;
@@ -407,6 +410,7 @@ int sm2_psi_client_connect(SM2_PSI_CTX *ctx, const SM2_PSI_CONFIG *cfg)
 		error_print();
 		return -1;
 	}
+	ctx->impl->window = cfg->window ? cfg->window : PSI_WINDOW_DEFAULT;
 	ctx->impl->limits = cfg->limits;
 	ctx->impl->io_timeout = cfg->io_timeout;
 	ctx->impl->session_timeout = cfg->session_timeout;
