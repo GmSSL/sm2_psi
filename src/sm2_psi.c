@@ -8,6 +8,9 @@
  */
 
 #include <stdlib.h>
+#ifdef __linux__
+#include <sys/ioctl.h>
+#endif
 #include <string.h>
 #include <gmssl/endian.h>
 #include <gmssl/error.h>
@@ -984,9 +987,46 @@ static uint64_t sm2_psi_rule(const SM2_PSI_CTX *ctx)
 	return 0;
 }
 
+// Only the client speculatively sends. Leave room for TLS overhead and
+// kernel bookkeeping. When pressure rises, read one reply before refilling.
+static int sm2_psi_send_room(tls_socket_t sock)
+{
+#if defined(SO_NWRITE) || defined(__linux__)
+	int capacity = 0, queued = 0;
+	tls_socklen_t len = sizeof(capacity);
+	if (getsockopt(sock, SOL_SOCKET, SO_SNDBUF, &capacity, &len) != 0) {
+		return 0;
+	}
+#ifdef SO_NWRITE
+	if (getsockopt(sock, SOL_SOCKET, SO_NWRITE, &queued, &len) != 0) {
+		return 0;
+	}
+#else
+	if (ioctl(sock, TIOCOUTQ, &queued) != 0) {
+		return 0;
+	}
+	capacity /= 2;
+#endif
+	if (queued >= 0 && capacity > queued && capacity - queued >= 2 * PSI_FRAME_SIZE) {
+		return 1;
+	}
+#else
+	(void)sock;
+#endif
+	return 0;
+}
+
 static int sm2_psi_select_window(SM2_PSI_CTX *ctx, const uint8_t *frame, size_t len, int duplex)
 {
-	uint64_t offered;
+	uint64_t offered, sliding;
+	if (sm2_psi_get_option(frame, len, PSI_SLIDE_FIELD, &sliding) != 1) {
+		error_print();
+		return -1;
+	}
+	if (sliding > 1 || (ctx->impl->client && sliding && !ctx->impl->sliding)) {
+		error_print();
+		return -1;
+	}
 	if (sm2_psi_get_option(frame, len, PSI_WINDOW_FIELD, &offered) != 1) {
 		error_print();
 		return -1;
@@ -1000,6 +1040,7 @@ static int sm2_psi_select_window(SM2_PSI_CTX *ctx, const uint8_t *frame, size_t 
 	} else if (offered < ctx->impl->window) {
 		ctx->impl->window = (unsigned)offered;
 	}
+	ctx->impl->sliding = sliding && ctx->impl->window > 1;
 	return 1;
 }
 
@@ -1015,7 +1056,12 @@ static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 		return -1;
 	}
 	if (ctx->impl->client) {
+		ctx->impl->sliding = ctx->impl->window > 1 && sm2_psi_send_room(ctx->impl->sock);
 		if (sm2_psi_encode_request(frame + 4, &len, ctx->impl->unique, 1) != 1) {
+			error_print();
+			return -1;
+		}
+		if (!error && ctx->impl->sliding && sm2_psi_put_option(frame + 4, &len, PSI_SLIDE_FIELD, 1) != 1) {
 			error_print();
 			return -1;
 		}
@@ -1086,6 +1132,10 @@ static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 			error_print();
 			return -1;
 		}
+		if (!error && ctx->impl->sliding && sm2_psi_put_option(frame + 4, &len, PSI_SLIDE_FIELD, 1) != 1) {
+			error_print();
+			return -1;
+		}
 		if (!error && sm2_psi_put_option(frame + 4, &len, PSI_WINDOW_FIELD, ctx->impl->window) != 1) {
 			error_print();
 			return -1;
@@ -1106,6 +1156,7 @@ static int sm2_psi_negotiate(SM2_PSI_CTX *ctx, size_t *peer_count, int *duplex)
 		*peer_count = (size_t)items;
 	}
 	if (ctx->impl->verbose) {
+		fprintf(stderr, "PSI sliding = %d\n", ctx->impl->sliding);
 		fprintf(stderr, "PSI exchange mode = %s, window = %u\n", *duplex ? "bidirectional" : "serial", ctx->impl->window);
 	}
 	return 1;
@@ -1328,11 +1379,46 @@ static int sm2_psi_pipeline(SM2_PSI_CTX *ctx, size_t expected, FILE *store, PSI_
 	return 1;
 }
 
+// The server replies once per received batch until one side reaches EOF.
+// A reply frees a client credit. Refill before computing to hide link delay.
+static int sm2_psi_slide(SM2_PSI_CTX *ctx, size_t expected, FILE *store, PSI_TABLE *table)
+{
+	struct sm2_psi_ctx_st *c = ctx->impl;
+	PSI_STREAM tx = {0}, rx = {0};
+	uint8_t frame[PSI_FRAME_SIZE];
+	while (!rx.finished || !tx.finished) {
+		if (c->client) {
+			while (!tx.finished && (rx.finished || tx.index == rx.index
+				|| (tx.index - rx.index < c->window && sm2_psi_send_room(c->sock)))) {
+				if (sm2_psi_send_batch(ctx, c->points, c->unique, 0, &tx) != 1) {
+					error_print();
+					return -1;
+				}
+			}
+		}
+		PSI_BATCH batch;
+		int received = !rx.finished;
+		if (received && sm2_psi_recv_batch(ctx, frame, 0, expected, &rx, &batch) != 1) {
+			error_print();
+			return -1;
+		}
+		if (!tx.finished && (!c->client || rx.finished || tx.index == rx.index || sm2_psi_send_room(c->sock))) {
+			if (sm2_psi_send_batch(ctx, c->points, c->unique, 0, &tx) != 1) {
+				error_print();
+				return -1;
+			}
+		}
+		if (received && sm2_psi_process_batch(ctx, &batch, 0, 0, store, table) != 1) {
+			error_print();
+			return -1;
+		}
+	}
+	PSI_TIMING_ADD(ctx, peer_items, rx.items);
+	return 1;
+}
+
 static int sm2_psi_exchange_points(SM2_PSI_CTX *ctx, size_t peer_count, int duplex, FILE *store, PSI_TABLE *table)
 {
-
-
-
 	if (!duplex) {
 		if (ctx->impl->client) {
 			if (sm2_psi_send_batches(ctx, ctx->impl->points, ctx->impl->unique, 0) != 1) {
@@ -1359,6 +1445,10 @@ static int sm2_psi_exchange_points(SM2_PSI_CTX *ctx, size_t peer_count, int dupl
 		error_print();
 		sm2_psi_abort(ctx);
 		return -1;
+	}
+	if (ctx->impl->sliding) {
+		int ret = sm2_psi_slide(ctx, peer_count, store, table);
+		return ret;
 	}
 	PSI_PENDING *pending = malloc(ctx->impl->window * sizeof(*pending));
 	if (!pending) {

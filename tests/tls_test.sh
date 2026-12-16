@@ -98,7 +98,7 @@ awk 'BEGIN {for(i=0;i<1300;i++) print i}' >many_c
 header=0 pair many_s many_c index
 grep -qF 'batch_index = 2' client.log
 grep -qF 'window = 32' client.log
-awk '/send EcdhPsiCipherBatch .*type = enc, batch_index = 2/ {got=1}
+awk '/send EcdhPsiCipherBatch .*type = enc, batch_index = 1/ {got=1}
      /recv EcdhPsiCipherBatch .*type = enc, batch_index = 0/ {ok=got; exit}
      END {exit !ok}' client.log
 awk 'BEGIN {print "index,matched"; for(i=0;i<1300;i++) print i "," (i>=300?"true":"false")}' >many_expected
@@ -111,6 +111,12 @@ if [[ $transport == tcp ]]; then
 	done
 	sw=32 cw=2 header=0 pair many_s many_c index
 	grep -q 'window = 2$' server.log
+	if grep -q 'PSI sliding = 1' client.log; then
+		awk '/recv EcdhPsiCipherBatch .*type = enc, batch_index = 0/ {first=1}
+		     /recv EcdhPsiCipherBatch .*type = enc, batch_index = 1/ {second=1}
+		     /send EcdhPsiCipherBatch .*type = enc, batch_index = 2/ {ok=first && !second}
+		     END {exit !ok}' client.log
+	fi
 	diff -u many_expected actual
 	for n in 0 65 -1 abc; do
 		if "$psi" client -window "$n" 2>client.log; then exit 1; fi
