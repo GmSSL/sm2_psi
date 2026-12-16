@@ -18,7 +18,9 @@
 extern "C" {
 #endif
 
-// Caller-owned handles. Do not copy live handles. Clean up before reuse.
+// Zero-initialize handles before first use. Do not copy live handles.
+#define SM2_PSI_CTX_INIT {NULL}
+#define SM2_PSI_SERVER_INIT {NULL}
 typedef struct {
 	struct sm2_psi_ctx_st *impl;
 } SM2_PSI_CTX;

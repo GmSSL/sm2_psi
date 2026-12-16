@@ -37,6 +37,11 @@ static int sm2_psi_test_lifecycle(void)
 	sm2_psi_ctx_cleanup(&ctx);
 	for (int client = 0; client <= 1; client++) {
 		CHECK(sm2_psi_ctx_init(&ctx, client, 10, 0) == 1);
+		struct sm2_psi_ctx_st *live = ctx.impl;
+		CHECK(sm2_psi_ctx_init(&ctx, client, 10, 0) == -1);
+		CHECK(sm2_psi_server_accept(&server, &ctx) == -1);
+		CHECK(sm2_psi_client_connect(&ctx, &cfg) == -1);
+		CHECK(ctx.impl == live);
 		CHECK(sm2_psi_set_threads(&ctx, 1) == 1);
 		sm2_psi_ctx_cleanup(&ctx);
 		sm2_psi_ctx_cleanup(&ctx);

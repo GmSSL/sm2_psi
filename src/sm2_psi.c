@@ -143,11 +143,10 @@ int sm2_psi_server_init(SM2_PSI_SERVER *server, const SM2_PSI_CONFIG *cfg)
 	struct sockaddr_in addr;
 	tls_socklen_t len = sizeof(addr);
 
-	if (!server) {
+	if (!server || server->impl) {
 		error_print();
 		return -1;
 	}
-	server->impl = NULL;
 	if (!sm2_psi_config_valid(cfg, 0)) {
 		error_print();
 		return -1;
@@ -251,7 +250,7 @@ void sm2_psi_ctx_cleanup(SM2_PSI_CTX *ctx)
 
 int sm2_psi_ctx_init(SM2_PSI_CTX *ctx, int client, size_t limit, int verbose)
 {
-	if (!ctx) {
+	if (!ctx || ctx->impl) {
 		error_print();
 		return -1;
 	}
@@ -358,11 +357,10 @@ int sm2_psi_tls_connect(SM2_PSI_CTX *ctx, TLS_CTX *tls, const char *name)
 int sm2_psi_server_accept(SM2_PSI_SERVER *server, SM2_PSI_CTX *ctx)
 {
 	struct sockaddr_in addr;
-	if (!ctx) {
+	if (!ctx || ctx->impl) {
 		error_print();
 		return -1;
 	}
-	ctx->impl = NULL;
 	if (!server || !server->impl) {
 		error_print();
 		return -1;
@@ -392,11 +390,10 @@ int sm2_psi_server_accept(SM2_PSI_SERVER *server, SM2_PSI_CTX *ctx)
 int sm2_psi_client_connect(SM2_PSI_CTX *ctx, const SM2_PSI_CONFIG *cfg)
 {
 	struct sockaddr_in addr;
-	if (!ctx) {
+	if (!ctx || ctx->impl) {
 		error_print();
 		return -1;
 	}
-	ctx->impl = NULL;
 	if (!sm2_psi_config_valid(cfg, 1)) {
 		error_print();
 		return -1;
