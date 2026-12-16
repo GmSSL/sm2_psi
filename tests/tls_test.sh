@@ -159,6 +159,9 @@ else
 	grep -q 'send EcdhPsiCipherBatch .*type = enc, .*count = 1,' client.log
 	grep -q 'send EcdhPsiCipherBatch .*type = enc, .*count = 1,' server.log
 	header=0 reject=1 limit_arg=-max_items limit_value=1 pair twice twice
+	printf 'x\r\n' >crlf
+	header=0 sc=0 cc=0 limit_arg=-max_input limit_value=1 pair crlf crlf
+	expect 'x\n'
 	header=0 reject=1 limit_arg=-max_input limit_value=1 pair twice twice
 	header=0 reject=1 limit_arg=-max_row limit_value=2 pair few few
 	header=0 reject=1 limit_arg=-max_key limit_value=2 pair few few

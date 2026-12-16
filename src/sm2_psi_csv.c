@@ -43,7 +43,7 @@ static int sm2_psi_reserve(CSV_BUFFER *buf, size_t need)
 
 static int sm2_psi_append(CSV_BUFFER *buf, int ch)
 {
-	if (buf->len == SIZE_MAX || (buf->limit && buf->len >= buf->limit)) {
+	if (buf->len >= buf->limit) {
 		error_print();
 		return -1;
 	}
@@ -67,14 +67,15 @@ static int sm2_psi_read_text_line(FILE *in, CSV_BUFFER *row)
 		return 0;
 	}
 	while (ch != EOF && ch != '\n') {
+		int next = fgetc(in);
+		if (ch == '\r' && next == '\n') {
+			break;
+		}
 		if (sm2_psi_append(row, ch) != 1) {
 			error_print();
 			return CSV_ERROR;
 		}
-		ch = fgetc(in);
-	}
-	if (ch == '\n' && row->len && row->data[row->len - 1] == '\r') {
-		row->len--;
+		ch = next;
 	}
 	if (ferror(in)) {
 		error_print();
@@ -193,10 +194,17 @@ static int sm2_psi_import_csv(SM2_PSI_CTX *ctx, FILE *in, int has_header, size_t
 	for (;;) {
 		CSV_BUFFER *key = &keys[count];
 		CSV_BUFFER *record = column ? row : key;
-		key->limit = ctx->impl->limits.key_bytes;
-		size_t limit = ctx->impl->limits.row_bytes;
-		if (limit && (!record->limit || limit < record->limit)) {
-			record->limit = limit;
+		const SM2_PSI_LIMITS *limits = &ctx->impl->limits;
+		key->limit = limits->key_bytes ? limits->key_bytes : SIZE_MAX;
+		row->limit = SIZE_MAX;
+		if (limits->row_bytes && limits->row_bytes < record->limit) {
+			record->limit = limits->row_bytes;
+		}
+		if (limits->input_bytes) {
+			uint64_t remaining = limits->input_bytes - ctx->impl->input_bytes;
+			if (remaining < record->limit) {
+				record->limit = (size_t)remaining;
+			}
 		}
 		ret = column ? sm2_psi_read_csv_row(in, record, key, column) : sm2_psi_read_text_line(in, record);
 		if (ret < 0) {
