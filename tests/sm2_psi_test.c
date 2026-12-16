@@ -249,7 +249,13 @@ static int sm2_psi_test_batch_api(SM2_PSI_CTX *ctx, int client, int use_normaliz
 	CHECK(timing.sent_bytes > timing.sent_frames * 4);
 	CHECK(timing.received_bytes > timing.received_frames * 4);
 	CHECK(timing.tls_handshake_ns > 0);
-	CHECK(timing.input_ns >= timing.hash_to_point_ns + timing.first_blind_ns);
+	CHECK(timing.unique_items == timing.local_items);
+	CHECK(timing.temp_bytes >= timing.unique_items * PSI_POINT_SIZE);
+	CHECK(timing.window == PSI_WINDOW_DEFAULT);
+	CHECK(timing.input_ns > 0);
+	// This C API fixture uses one worker.
+	CHECK(timing.first_phase_ns >= timing.hash_to_point_ns + timing.first_blind_ns);
+	CHECK(timing.run_ns >= timing.prepare_set_ns + timing.first_phase_ns + timing.second_blind_ns);
 	CHECK(timing.first_scalar_mul_ns > 0 && timing.first_scalar_mul_ns <= timing.first_blind_ns);
 	CHECK(timing.second_scalar_mul_ns > 0 && timing.second_scalar_mul_ns <= timing.second_blind_ns);
 	CHECK(timing.run_ns >= timing.psi_handshake_ns + timing.tls_shutdown_ns);

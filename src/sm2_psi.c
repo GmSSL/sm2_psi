@@ -1521,11 +1521,13 @@ int sm2_psi_run(SM2_PSI_CTX *ctx)
 		sm2_psi_abort(ctx);
 		return -1;
 	}
+	PSI_TIME_START(prepare_start);
 	if (sm2_psi_prepare_set(ctx) != 1) {
 		error_print();
 		sm2_psi_abort(ctx);
 		return -1;
 	}
+	PSI_TIME_END(ctx, prepare_set_ns, prepare_start);
 	PSI_TIME_START(handshake_start);
 	if (sm2_psi_negotiate(ctx, &peer_count, &duplex) != 1) {
 		error_print();
@@ -1541,11 +1543,13 @@ int sm2_psi_run(SM2_PSI_CTX *ctx)
 		error_print();
 		return -1;
 	}
+	PSI_TIME_START(first_start);
 	if (sm2_psi_blind_set(ctx) != 1) {
 		error_print();
 		sm2_psi_abort(ctx);
 		return -1;
 	}
+	PSI_TIME_END(ctx, first_phase_ns, first_start);
 	if (sm2_psi_exchange(ctx, peer_count, duplex) != 1) {
 		error_print();
 		sm2_psi_abort(ctx);

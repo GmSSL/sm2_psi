@@ -115,13 +115,16 @@ static void sm2_psi_report_timing(const SM2_PSI_CTX *ctx, int client)
 		" run_ns=%" PRIu64 " psi_handshake_ns=%" PRIu64
 		" tls_send_ns=%" PRIu64 " tls_recv_ns=%" PRIu64
 		" second_blind_ns=%" PRIu64 " table_build_ns=%" PRIu64 " match_ns=%" PRIu64
-		" tls_shutdown_ns=%" PRIu64 " output_ns=%" PRIu64 "\n",
+		" tls_shutdown_ns=%" PRIu64 " output_ns=%" PRIu64
+		" prepare_set_ns=%" PRIu64 " first_phase_ns=%" PRIu64 " unique_items=%" PRIu64
+		" temp_bytes=%" PRIu64 " window=%u sliding=%d\n",
 		client ? "client" : "server", t.local_items, t.peer_items, t.matched_items,
 		t.sent_frames, t.received_frames, t.sent_bytes, t.received_bytes,
 		t.tls_handshake_ns, t.input_ns, t.hash_to_point_ns, t.first_blind_ns,
 		t.first_scalar_mul_ns, t.second_scalar_mul_ns,
 		t.run_ns, t.psi_handshake_ns, t.tls_send_ns, t.tls_recv_ns,
-		t.second_blind_ns, t.table_build_ns, t.match_ns, t.tls_shutdown_ns, t.output_ns);
+		t.second_blind_ns, t.table_build_ns, t.match_ns, t.tls_shutdown_ns, t.output_ns,
+		t.prepare_set_ns, t.first_phase_ns, t.unique_items, t.temp_bytes, t.window, t.sliding);
 }
 #endif
 

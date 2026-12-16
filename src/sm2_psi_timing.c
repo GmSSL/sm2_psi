@@ -77,6 +77,10 @@ int sm2_psi_get_timing(const SM2_PSI_CTX *ctx, SM2_PSI_TIMING *timing)
 	}
 	*timing = ctx->impl->timing;
 	timing->local_items = ctx->impl->count;
+	timing->unique_items = ctx->impl->unique;
+	timing->temp_bytes = ctx->impl->temp_bytes;
+	timing->window = ctx->impl->window;
+	timing->sliding = ctx->impl->sliding;
 	return 1;
 #else
 	memset(timing, 0, sizeof(*timing));

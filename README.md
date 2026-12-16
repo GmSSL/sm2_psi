@@ -188,3 +188,5 @@ tests/compatibility.sh build/sm2_psi /path/to/legacy/sm2_psi
 ```bash
 ITEMS=10000000 UNIQUE=100000 THREADS=4 RTTS=20 WINDOWS=32 tests/benchmark_wan.sh build-omp/sm2_psi
 ```
+
+计时开启时，`input_ns` 包含读入、规范化和 SM3 摘要计算。`run_ns` 包含去重和随机排列（`prepare_set_ns`）、协商、首次盲化（`first_phase_ns`）、网络交换、二次盲化和关闭。单项密码操作的时间跨线程累计，不要直接相加作为墙钟时间。`local_items` 为本端输入行数，`unique_items` 为去重后键数，`peer_items` 为收到的对方键数，`matched_items` 为客户端命中行数。`temp_bytes` 统计临时文件数据字节，不计文件系统元数据。

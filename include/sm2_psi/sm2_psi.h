@@ -99,6 +99,12 @@ typedef struct {
 	uint64_t received_bytes;
 	uint64_t first_scalar_mul_ns;
 	uint64_t second_scalar_mul_ns;
+	uint64_t prepare_set_ns;
+	uint64_t first_phase_ns;
+	uint64_t unique_items;
+	uint64_t temp_bytes;
+	unsigned window;
+	int sliding;
 } SM2_PSI_TIMING;
 
 // Status: 1 success, negative error, 0 special case.
