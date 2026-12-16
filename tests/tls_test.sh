@@ -35,6 +35,7 @@ pair() {
 		[[ $rc == "$((2 * ${reject:-0}))" ]]
 	else
 		if (( header )); then opts+=(-header); fi
+		if [[ -n ${limit_arg:-} ]]; then opts+=("$limit_arg" "$limit_value"); fi
 		: >server.log
 		"$psi" server "${opts[@]}" -normalize "${sn:-${norm:-none}}" -strict_normalize -port 0 -cert server.pem -key server.key \
 			-in "$server" -column "$sc" -threads "${st:-1}" >server.out 2>server.log &
@@ -130,6 +131,24 @@ if [[ $transport == socketpair ]]; then
 	header=0 pair batch batch
 	header=0 pair normalized-batch normalized-batch
 else
+	# Exact limits, including duplicate raw rows across input batch boundaries.
+	printf 'x\nx\n' >twice
+	printf 'x\n' >once
+	header=0 limit_arg=-max_items limit_value=2 pair twice twice
+	expect 'x\nx\n'
+	grep -q 'send EcdhPsiCipherBatch .*type = enc, .*count = 1,' client.log
+	grep -q 'send EcdhPsiCipherBatch .*type = enc, .*count = 1,' server.log
+	header=0 reject=1 limit_arg=-max_items limit_value=1 pair twice twice
+	header=0 reject=1 limit_arg=-max_input limit_value=1 pair twice twice
+	header=0 reject=1 limit_arg=-max_row limit_value=2 pair few few
+	header=0 reject=1 limit_arg=-max_key limit_value=2 pair few few
+	header=0 reject=1 limit_arg=-max_table limit_value=100 pair once once
+	header=0 reject=1 limit_arg=-max_temp limit_value=48 pair once once index
+	header=0 limit_arg=-max_temp limit_value=49 pair once twice index
+	expect 'index,matched\n0,true\n1,true\n'
+	awk 'BEGIN { for (i=0;i<1100;i++) print i%3 }' >duplicates
+	header=0 pair duplicates duplicates
+	diff -u duplicates actual
 	printf 'id\n" ACME Corp "\nother\n' >names
 	printf 'label,id\nkeep," acme CORP "\nmiss,ACMECORP\n' >input
 	cc=2 norm=lower ct=$threads pair names - <input

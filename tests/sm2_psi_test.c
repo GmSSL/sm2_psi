@@ -50,6 +50,32 @@ static int sm2_psi_test_lifecycle(void)
 	return 1;
 }
 
+static int sm2_psi_test_limits(void)
+{
+	SM2_PSI_CTX ctx = SM2_PSI_CTX_INIT;
+	PSI_TABLE table = {0};
+	PSI_TOKEN token = {{0}};
+	table.max_bytes = 1024 * 17;
+	for (unsigned i = 0; i < 768; i++) {
+		memcpy(token.bytes, &i, sizeof(i));
+		CHECK(sm2_psi_table_insert(&table, &token) == 1);
+	}
+	token.bytes[8] = 1;
+	CHECK(sm2_psi_table_insert(&table, &token) == -1);
+	CHECK(table.used == 768);
+	sm2_psi_table_cleanup(&table);
+	CHECK(sm2_psi_ctx_init(&ctx, 1, 10, 0) == 1);
+	CHECK(sm2_psi_set_output(&ctx, SM2_PSI_CSV_INDEX) == 1);
+	CHECK(!ctx.impl->rows);
+	CHECK(sm2_psi_set_output(&ctx, SM2_PSI_CSV_ROWS) == -1);
+	SM2_PSI_ITEM item = {(const uint8_t *)"123", 3};
+	ctx.impl->limits.key_bytes = 2;
+	CHECK(sm2_psi_add_items(&ctx, &item, 1) == -1);
+	CHECK(ctx.impl->state == PSI_FAILED);
+	sm2_psi_ctx_cleanup(&ctx);
+	return 1;
+}
+
 static int sm2_psi_test_hash_to_point(void)
 {
 	SM2_Z256_POINT point;
@@ -397,6 +423,10 @@ int main(int argc, char **argv)
 			return EXIT_FAILURE;
 		}
 		return EXIT_SUCCESS;
+	}
+	if (sm2_psi_test_limits() != 1) {
+		error_print();
+		return EXIT_FAILURE;
 	}
 	if (sm2_psi_test_lifecycle() != 1) {
 		error_print();
